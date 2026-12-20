@@ -33,7 +33,7 @@
   Three sections, each with its own independent copy of the selectors:
     1. Accuracy         — repeat-count accuracy (the facets listed above)
     2. Sequence Accuracy — how close the tool's reported allele SEQUENCE is to the assembly truth
-                           sequence, for the five tools that report one (TRGT v5, LongTR, ATaRVa, HipSTR
+                           sequence, for the six tools that report one (TRGT v5, TRGT v6, LongTR, ATaRVa, HipSTR
                            via their VCF's REF/ALT; EHv5-bw2-optimized via its JSON's ConsensusSequences,
                            only present when genotyped with consensus sequences enabled). From
                            plot_tool_sequence_accuracy.py. Adds a Metric facet (edit distance in raw bp,
@@ -161,7 +161,7 @@
     <!-- ====================================================================
          Sequence Accuracy section. The accuracy section above scores a tool by
          how close its repeat COUNT is to the truth; this one scores the tools
-         that report an actual allele SEQUENCE (TRGT v5, LongTR, ATaRVa,
+         that report an actual allele SEQUENCE (TRGT v5, TRGT v6, LongTR, ATaRVa,
          HipSTR, EHv5-bw2-optimized) against the assembly truth sequence, by
          edit distance (raw or normalized) or by signed base-pair size
          difference.
@@ -348,6 +348,7 @@ const TOOL_LABELS = {
     GangSTR:              "GangSTR",
     HipSTR:               "HipSTR",
     TRGTv5:               "TRGT v5",
+    TRGTv6:               "TRGT v6 (6.0.0-rc1)",
     LongTR:               "LongTR",
     inquiSTR:             "inquiSTR",
     vamos:                "vamos",
@@ -367,9 +368,9 @@ const DATA_TYPES = {
     illumina_exome:  { label: "Illumina Exome",  tools: ["EHv5-bw2-optimized", "IlluminaEHv5", "GangSTR", "HipSTR", "EnsembleTR-EH+HipSTR", "EnsembleTR-EH+HipSTR+GangSTR"] },
     element:         { label: "Element",         tools: ["EHv5-bw2-optimized", "HipSTR", "EnsembleTR-EH+HipSTR"] },
     illumina_rnaseq: { label: "Illumina RNA-seq",tools: ["EHv5-bw2-optimized", "HipSTR"] },
-    pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
-    ONT:             { label: "ONT",             tools: ["TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
-    pacbio_isoseq:   { label: "PacBio Iso-Seq",  tools: ["TRGTv5", "inquiSTR", "LongTR", "ATaRVa"] },
+    pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv5", "TRGTv6", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    ONT:             { label: "ONT",             tools: ["TRGTv5", "TRGTv6", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    pacbio_isoseq:   { label: "PacBio Iso-Seq",  tools: ["TRGTv5", "TRGTv6", "inquiSTR", "LongTR", "ATaRVa"] },
 };
 
 // Ordering for the technology radios: short-read technologies first, then long-read.
@@ -645,8 +646,8 @@ function setRadio(name, value) {
 
 // Only these tools report an allele sequence == run_genotyping_tools.py SEQUENCE_ACCURACY_TOOLS. The section's
 // tool list is this set intersected with the data type's tools, so PacBio / ONT / Iso-Seq show
-// TRGT v5 + LongTR + ATaRVa and the Illumina / Element technologies show HipSTR + EHv5-bw2-optimized.
-const SEQ_TOOLS = ["TRGTv5", "LongTR", "ATaRVa", "HipSTR", "EHv5-bw2-optimized"];
+// TRGT v5 + TRGT v6 + LongTR + ATaRVa and the Illumina / Element technologies show HipSTR + EHv5-bw2-optimized.
+const SEQ_TOOLS = ["TRGTv5", "TRGTv6", "LongTR", "ATaRVa", "HipSTR", "EHv5-bw2-optimized"];
 
 // (sample id -> sequencing types) this benchmark has actually been run for. Unlike the main accuracy section
 // (which covers every combo), sequence accuracy is new and only covers what's been generated so far -- every
