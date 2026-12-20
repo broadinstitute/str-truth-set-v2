@@ -4,6 +4,10 @@ set -ex
 # CHM1_CHM13 pacbio 30x). It genotypes the same per-sample TRGT catalogs as TRGTv5 (so the build-catalogs step is
 # skipped) and is scored like TRGTv5's 2026-11-01 rescore, on the combined_43_catalog truth set restricted to the
 # catalog loci.
+# TRGT 6.0.0-rc1 refuses the HG002 ONT 26x BAM (raw_data/HG002/ONT/HG002.bam) with "Failed to validate BAM source ...
+# invalid record", because its @RG lines have empty PU: and DT: fields. On 2026-12-20 that combo was run on a copy
+# reheadered without them (reads unchanged; gs://bw2-delete-after-5-days/trgt_v6/raw_data/HG002/ONT/HG002.bam),
+# by pointing its row in the local sample table at the copy and adding --filename-keyword trgt_v6/raw_data/HG002/ONT/HG002.bam.
 python3 run_genotyping_tools.py \
   --data-type pacbio --data-type ONT --data-type pacbio_isoseq \
   --tool TRGTv6 \
