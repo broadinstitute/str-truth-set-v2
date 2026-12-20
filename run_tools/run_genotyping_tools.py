@@ -104,7 +104,7 @@ RNASEQ_DATA_TYPES = {
 REFERENCE_FASTA_PATH = "gs://str-truth-set/hg38/ref/hg38.fa"
 REFERENCE_FASTA_FAI_PATH = "gs://str-truth-set/hg38/ref/hg38.fa.fai"
 
-FILTER_VCFS_DOCKER_IMAGE = "weisburd/filter-vcfs@sha256:ce0fb27c94f69caa82e89e4caa785a15d7d2f6d2da416e43cc9b25e6742e585b"
+FILTER_VCFS_DOCKER_IMAGE = "weisburd/filter-vcfs@sha256:7023e120872b4fd58aa707f26f70e4858a9dcf439d06d28803cb04902d8639b0"
 
 # Image for run_tools scripts run as Hail Batch steps (built by .github/workflows/build_run_tools_image.yml from
 # run_tools/docker/Dockerfile). Used by the per-sample build-catalogs step, which runs
