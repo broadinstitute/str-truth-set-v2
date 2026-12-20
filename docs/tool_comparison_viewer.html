@@ -347,7 +347,6 @@ const TOOL_LABELS = {
     "EHv5-bw2-optimized": "bw2/EHv5 (optimized-streaming)",
     GangSTR:              "GangSTR",
     HipSTR:               "HipSTR",
-    TRGTv3:               "TRGT v3",
     TRGTv5:               "TRGT v5",
     LongTR:               "LongTR",
     inquiSTR:             "inquiSTR",
@@ -368,9 +367,9 @@ const DATA_TYPES = {
     illumina_exome:  { label: "Illumina Exome",  tools: ["EHv5-bw2-optimized", "IlluminaEHv5", "GangSTR", "HipSTR", "EnsembleTR-EH+HipSTR", "EnsembleTR-EH+HipSTR+GangSTR"] },
     element:         { label: "Element",         tools: ["EHv5-bw2-optimized", "HipSTR", "EnsembleTR-EH+HipSTR"] },
     illumina_rnaseq: { label: "Illumina RNA-seq",tools: ["EHv5-bw2-optimized", "HipSTR"] },
-    pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv5", "TRGTv3", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
-    ONT:             { label: "ONT",             tools: ["TRGTv5", "TRGTv3", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
-    pacbio_isoseq:   { label: "PacBio Iso-Seq",  tools: ["TRGTv5", "TRGTv3", "inquiSTR", "LongTR", "ATaRVa"] },
+    pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    ONT:             { label: "ONT",             tools: ["TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    pacbio_isoseq:   { label: "PacBio Iso-Seq",  tools: ["TRGTv5", "inquiSTR", "LongTR", "ATaRVa"] },
 };
 
 // Ordering for the technology radios: short-read technologies first, then long-read.
@@ -527,7 +526,7 @@ function refreshImage() {
     writeHash();   // every state change funnels through here, so the URL always mirrors the page
 }
 
-// Per-bin tool ranking row, e.g. "TRGT v3.0.0: 96.2% and TRGT v5: 96.2% > inquiSTR: 95.1% > vamos: 92.8%"
+// Per-bin tool ranking row, e.g. "TRGT v5: 96.2% and LongTR: 96.2% > inquiSTR: 95.1% > vamos: 92.8%"
 // (tool name bold, percent green).
 // rankings.json (one per individual x technology, written by run_tools/generate_tool_ranking_json.py) maps each
 // bin key to the tools sorted by descending exact-match percent. Re-fetched (no-cache) whenever the
@@ -579,7 +578,7 @@ function onSampleChange() { renderDataTypes(); onDataTypeChange(); }
 
 // ----------------------------------------------------------------------------
 // Shareable URL state. The whole page state lives in location.hash as concise params, e.g.
-//   #?s=HG002&st=pacbio&t=TRGTv3&c=37x&m=2to6bp&g=all&p=0.65_to_0.75&ch=chrX&nc=1
+//   #?s=HG002&st=pacbio&t=TRGTv5&c=37x&m=2to6bp&g=all&p=0.65_to_0.75&ch=chrX&nc=1
 // Motif/genotype drop their constant "_motifs"/"all_genotypes" verbosity (m=all, g=HET); "all"
 // purity/chrom (empty radio value) and an unchecked "Hide No Call" box are omitted entirely, so
 // links stay short. writeHash() runs on every refreshImage(); restoreFromHash runs once at load.
