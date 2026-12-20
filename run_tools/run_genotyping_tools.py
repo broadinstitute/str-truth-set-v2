@@ -21,7 +21,7 @@ sys.path.append("../str-truth-set/tool_comparison/hail_batch_pipelines")
 from expansion_hunter_pipeline import create_expansion_hunter_steps, DOCKER_IMAGE as EH_DOCKER_IMAGE
 from gangstr_pipeline import create_gangstr_steps
 from hipstr_pipeline import create_hipstr_steps
-from trgt_pipeline import create_trgt_step, DOCKER_IMAGE as TRGT_V5_DOCKER_IMAGE, TRGT_V3_DOCKER_IMAGE
+from trgt_pipeline import create_trgt_step, DOCKER_IMAGE as TRGT_V5_DOCKER_IMAGE, TRGT_V6_DOCKER_IMAGE
 from longtr_pipeline import create_longtr_steps
 from inquistr_pipeline import create_inquistr_steps
 from vamos_pipeline import create_vamos_step
@@ -45,8 +45,8 @@ SHORT_READ_TOOLS = {
 } | ENSEMBLETR_TOOLS
 
 LONG_READ_TOOLS = {
-    "TRGTv3",
     "TRGTv5",
+    "TRGTv6",
     "LongTR",
     "inquiSTR",
     "vamos",
@@ -55,7 +55,7 @@ LONG_READ_TOOLS = {
 
 # Tools whose reported allele sequences can be scored against the assembly truth allele sequences, by edit distance
 # and by base-pair size difference (see create_extract_allele_sequences_step /
-# create_extract_expansion_hunter_allele_sequences_step). TRGTv5/LongTR/ATaRVa/HipSTR carry an actual allele sequence
+# create_extract_expansion_hunter_allele_sequences_step). TRGTv5/TRGTv6/LongTR/ATaRVa/HipSTR carry an actual allele sequence
 # in their VCF's REF/ALT; EHv5-bw2-optimized doesn't (its VCF ALT is symbolic, "<STRnn>"), so scoring it instead uses
 # the bw2-fork-only ConsensusSequences JSON field, which requires genotyping it with enable_consensus_sequences=True
 # (see the create_expansion_hunter_steps call further down -- gated on this same set). Every other tool reports only a
@@ -63,6 +63,7 @@ LONG_READ_TOOLS = {
 # extra extract step, the extra add-columns invocation, and the extra plot loop.
 SEQUENCE_ACCURACY_TOOLS = {
     "TRGTv5",
+    "TRGTv6",
     "LongTR",
     "ATaRVa",
     "HipSTR",
@@ -110,6 +111,13 @@ FILTER_VCFS_DOCKER_IMAGE = "weisburd/filter-vcfs@sha256:ce0fb27c94f69caa82e89e4c
 # convert_truth_set_to_variant_catalogs.py baked into the image.
 RUN_TOOLS_DOCKER_IMAGE = "weisburd/run-tools@sha256:311ee8747a37235ab13da3024733b44006a80bd99806422766a8dcd07e5dcc10"
 
+# Step time limits (step_pipeline refuses to submit a step without one) are set to about 3x the slowest successful
+# job of that step in the run_genotyping_tools batches since June 2026. The TRGT ones are used by both the accuracy
+# runs and --benchmark-resources: the slowest TRGT genotyping job took 57.8 min (TRGTv5, 1M-locus benchmark catalog
+# on ONT 20x; 47.6 min on a truth set catalog, ONT 26x), and the slowest TRGT combine job took 8.2 min.
+TRGT_GENOTYPING_TIMEOUT_SECONDS = 3 * 60 * 60
+COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS = 25 * 60
+
 DEFAULT_OUTPUT_DIR = "gs://str-truth-set-v2/tool_results"
 
 # --benchmark-resources mode (see run_resource_benchmark): benchmark one tool's runtime/memory/cost vs. catalog
@@ -139,9 +147,9 @@ BENCHMARK_TOOL_CONFIG = {
     # tool's format) on the long-read BAM. cpu/threads match each tool's own default in its hail_batch_pipelines
     # factory; "memory" is only used to report the VM RAM (factories that set no tier get Hail's 3.75 GB/core
     # "standard" default). "catalog" names the converter that feeds the tool (see _convert_eh_catalog_step) -- vamos
-    # reads the raw EH json in-step so it needs no convert step. TRGT v3/v5 share one factory, selected by "docker".
+    # reads the raw EH json in-step so it needs no convert step. TRGT v5/v6 share one factory, selected by "docker".
     "TRGTv5":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on",                  "catalog": "trgt",   "docker": TRGT_V5_DOCKER_IMAGE},
-    "TRGTv3":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on",                  "catalog": "trgt",   "docker": TRGT_V3_DOCKER_IMAGE},
+    "TRGTv6":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on",                  "catalog": "trgt",   "docker": TRGT_V6_DOCKER_IMAGE},
     "LongTR":             {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run LongTR on",                "catalog": "longtr"},
     "vamos":              {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run Vamos on",                 "catalog": "eh"},
     "ATaRVa":             {"cpu": 4,  "threads": 4,  "memory": "standard",  "job_name": "Run ATaRVa on",                "catalog": "bed"},
@@ -426,7 +434,7 @@ def main():
                 # vamos, both ExpansionHunter v5 variants, and both EnsembleTR modes read the single unsharded
                 # EHv5 catalog json (IlluminaEHv5 prefilters it first; vamos/EnsembleTR derive from it in-step)
                 repeat_catalog_paths = [catalog_paths_by_tool["EHv5"]]
-            elif tool in ("TRGTv3", "TRGTv5"):
+            elif tool in ("TRGTv5", "TRGTv6"):
                 # both TRGT versions read the same TRGT BED catalog
                 repeat_catalog_paths = [catalog_paths_by_tool["TRGT"]]
             elif tool in ("GangSTR", "HipSTR", "LongTR"):
@@ -539,7 +547,7 @@ def main():
                     output_prefix=f"{row.sample_id}.{tool}",
                     # wait for the build-catalogs step that produces this sample's HipSTR bed (None for --custom-catalog-path)
                     catalog_step=build_catalogs_step)
-            elif tool in ("TRGTv3", "TRGTv5"):
+            elif tool in ("TRGTv5", "TRGTv6"):
                 current_step = create_trgt_step(
                     bp,
                     reference_fasta=REFERENCE_FASTA_PATH,
@@ -551,9 +559,11 @@ def main():
                     parse_reference_region_from_locus_id=True,
                     output_dir=output_dir,
                     output_prefix= f"{row.sample_id}.{tool}",
-                    docker_image=TRGT_V3_DOCKER_IMAGE if tool == "TRGTv3" else TRGT_V5_DOCKER_IMAGE,
+                    docker_image=TRGT_V6_DOCKER_IMAGE if tool == "TRGTv6" else TRGT_V5_DOCKER_IMAGE,
                     # wait for the build-catalogs step that produces this sample's TRGT bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
+                    catalog_step=build_catalogs_step,
+                    genotyping_timeout_seconds=TRGT_GENOTYPING_TIMEOUT_SECONDS)
+                current_step.timeout(COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS)
             elif tool == "LongTR":
                 current_step = create_longtr_steps(
                     bp,
@@ -855,7 +865,7 @@ def run_resource_benchmark(bp, args, df):
                 catalog_step=convert_step,
                 cpu=BENCHMARK_TOOL_CONFIG["HipSTR"]["cpu"],
                 memory=BENCHMARK_TOOL_CONFIG["HipSTR"]["memory"])
-        elif tool in ("TRGTv5", "TRGTv3"):
+        elif tool in ("TRGTv5", "TRGTv6"):
             convert_step, bed_path = _convert_eh_catalog_step(
                 bp, eh_catalog, "TRGT", size, os.path.join(size_dir, "catalog"),
                 reference_fasta=REFERENCE_FASTA_PATH, reference_fasta_fai=REFERENCE_FASTA_FAI_PATH)
@@ -875,7 +885,8 @@ def run_resource_benchmark(bp, args, df):
                 parse_reference_region_from_locus_id=False,
                 cpu=BENCHMARK_TOOL_CONFIG[tool]["cpu"],
                 docker_image=BENCHMARK_TOOL_CONFIG[tool]["docker"],
-                catalog_step=convert_step)
+                catalog_step=convert_step,
+                genotyping_timeout_seconds=TRGT_GENOTYPING_TIMEOUT_SECONDS).timeout(COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS)
         elif tool == "LongTR":
             convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "LongTR", size,
                                                               os.path.join(size_dir, "catalog"))
@@ -1033,6 +1044,7 @@ def _convert_eh_catalog_step(bp, eh_catalog_path, tool, size, output_dir, refere
         cpu=1,
         memory="standard",
         storage="10Gi",
+        timeout=20 * 60,  # ~3x the slowest measured convert job (6.7 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
     step.command("set -ex")
@@ -1362,6 +1374,7 @@ def create_variant_catalogs_step(bp, *, sample_id, genotypes_tsv_path, output_di
         cpu=2,
         memory="highmem",
         storage="20Gi",
+        timeout=10 * 60,  # ~3x the slowest measured build-catalogs job (2.7 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
     step.command("set -ex")
@@ -1481,7 +1494,8 @@ def create_extract_allele_sequences_step(bp, tool_results_step, *, tool, vcf_pat
     Args:
         bp: the step_pipeline pipeline object.
         tool_results_step: the tool's genotyping/combine step, depended on so the VCF exists before this step runs.
-        tool: "TRGTv5", "LongTR", "ATaRVa", or "HipSTR" (the SEQUENCE_ACCURACY_TOOLS whose VCF carries a sequence).
+        tool: "TRGTv5", "TRGTv6", "LongTR", "ATaRVa", or "HipSTR" (the SEQUENCE_ACCURACY_TOOLS whose VCF carries a
+            sequence).
         vcf_paths: gs:// path(s) of the tool's output VCF(s). HipSTR and LongTR write one per catalog shard.
         output_prefix: filename prefix for the output table ("{sample_id}.{tool}").
         output_dir: the tool's {coverage}_coverage output dir.
@@ -1501,6 +1515,7 @@ def create_extract_allele_sequences_step(bp, tool_results_step, *, tool, vcf_pat
         cpu=1,
         memory="standard",
         storage="20Gi",
+        timeout=20 * 60,  # ~3x the slowest measured extract job (6.6 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
 
@@ -1516,7 +1531,8 @@ def create_extract_allele_sequences_step(bp, tool_results_step, *, tool, vcf_pat
 
     step.command(
         f"python3 -u -m str_analysis.extract_allele_sequences_from_vcf "
-        f"--tool {tool} "
+        # the extractor's --tool only picks the VCF format, and TRGT v6 writes the same format as v5
+        f"--tool {'TRGTv5' if tool == 'TRGTv6' else tool} "
         f"-R {local_fasta} "
         f"-o {allele_sequences_filename} "
         + " ".join(str(local_vcf) for local_vcf in local_vcfs))
@@ -1600,6 +1616,7 @@ def add_tool_comparison_columns_step(bp, tool_results_step, *, tool, coverage_la
         cpu=4,
         memory="highmem",
         storage="20Gi",
+        timeout=95 * 60,  # ~3x the slowest measured add-columns job (31.4 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
 
@@ -1708,6 +1725,7 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
         cpu=1,
         memory="highmem",
         storage="20Gi",
+        timeout=305 * 60,  # ~3x the slowest measured plot job (101.5 min)
         output_dir=output_dir)
 
     local_variants_tsv, local_alleles_tsv = plot_tool_accuracy_step.use_previous_step_outputs_as_inputs(add_columns_step)

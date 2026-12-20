@@ -20,7 +20,7 @@ JSON shape -- keyed by the SVG filename "middle" (everything between the
 viewer builds from its controls (see buildBinKey() in docs/tool_comparison_viewer.html). Each value is the
 tools sorted by descending exact-match percent (tie-broken by tool name for determinism):
 
-    {"<bin key>": [{"tool": "TRGTv3", "pct": 96.2, "exact": 12345, "total": 12834}, ...], ...}
+    {"<bin key>": [{"tool": "TRGTv5", "pct": 96.2, "exact": 12345, "total": 12834}, ...], ...}
 
 NOTE: the front-end fetch()es these cross-origin from storage.googleapis.com, so the bucket needs a CORS
 policy that allows GET from the viewer's origin (the SVGs load via <img> and don't need it, but fetch() does).
