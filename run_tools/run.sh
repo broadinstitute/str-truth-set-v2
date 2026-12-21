@@ -6,8 +6,13 @@ set -ex
 # catalog loci.
 # TRGT 6.0.0-rc1 refuses the HG002 ONT 26x BAM (raw_data/HG002/ONT/HG002.bam) with "Failed to validate BAM source ...
 # invalid record", because its @RG lines have empty PU: and DT: fields. On 2026-12-20 that combo was run on a copy
-# reheadered without them (reads unchanged; gs://bw2-delete-after-5-days/trgt_v6/raw_data/HG002/ONT/HG002.bam),
-# by pointing its row in the local sample table at the copy and adding --filename-keyword trgt_v6/raw_data/HG002/ONT/HG002.bam.
+# reheadered without them (reads unchanged), made in a Hail Batch job with samtools 1.20:
+#   samtools view -H HG002.bam | sed -E '/^@RG/{s/\tPU:(\t|$)/\1/; s/\tDT:(\t|$)/\1/}' > header.sam
+#   samtools reheader header.sam HG002.bam > HG002.reheadered.bam && samtools index HG002.reheadered.bam
+# The copy was written to gs://bw2-delete-after-5-days/trgt_v6/raw_data/HG002/ONT/HG002.bam (deleted automatically
+# after 5 days), and the run used it by pointing that row's read_data_path / read_data_index_path in the local sample
+# table (HPRC_all_aligned_short_read_and_long_read_samples.tsv) at the copy, with
+# --data-type ONT --sample-id HG002 --filename-keyword trgt_v6/raw_data/HG002/ONT/HG002.bam.
 python3 run_genotyping_tools.py \
   --data-type pacbio --data-type ONT --data-type pacbio_isoseq \
   --tool TRGTv6 \
@@ -38,7 +43,7 @@ python3 run_genotyping_tools.py \
   --filename-keyword downsampled_to_30x.bam --filename-keyword ONT/HG002.bam
 
 # Illumina short-read validation run (HG002):
-#   EHv5-bw2-optimized = bw2 fork, --analysis-mode optimized-streaming --improved-genotyping
+#   EHv5-bw2-optimized = bw2 fork, --analysis-mode optimized-streaming
 python3 run_genotyping_tools.py \
   --data-type illumina \
   --tool EHv5-bw2-optimized \

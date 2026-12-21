@@ -7,7 +7,6 @@ Per-sample inputs:
     output directory
 """
 
-import collections
 import json
 import hailtop.fs as hfs
 import os
@@ -104,7 +103,7 @@ RNASEQ_DATA_TYPES = {
 REFERENCE_FASTA_PATH = "gs://str-truth-set/hg38/ref/hg38.fa"
 REFERENCE_FASTA_FAI_PATH = "gs://str-truth-set/hg38/ref/hg38.fa.fai"
 
-FILTER_VCFS_DOCKER_IMAGE = "weisburd/filter-vcfs@sha256:7023e120872b4fd58aa707f26f70e4858a9dcf439d06d28803cb04902d8639b0"
+FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:a9d5f7b6108313a4e02c53f7b41bd1b7067550db68ded24f024cb3ae95344ab2"
 
 # Image for run_tools scripts run as Hail Batch steps (built by .github/workflows/build_run_tools_image.yml from
 # run_tools/docker/Dockerfile). Used by the per-sample build-catalogs step, which runs
@@ -112,11 +111,23 @@ FILTER_VCFS_DOCKER_IMAGE = "weisburd/filter-vcfs@sha256:7023e120872b4fd58aa707f2
 RUN_TOOLS_DOCKER_IMAGE = "weisburd/run-tools@sha256:311ee8747a37235ab13da3024733b44006a80bd99806422766a8dcd07e5dcc10"
 
 # Step time limits (step_pipeline refuses to submit a step without one) are set to about 3x the slowest successful
-# job of that step in the run_genotyping_tools batches since June 2026. The TRGT ones are used by both the accuracy
-# runs and --benchmark-resources: the slowest TRGT genotyping job took 57.8 min (TRGTv5, 1M-locus benchmark catalog
-# on ONT 20x; 47.6 min on a truth set catalog, ONT 26x), and the slowest TRGT combine job took 8.2 min.
-TRGT_GENOTYPING_TIMEOUT_SECONDS = 3 * 60 * 60
-COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS = 25 * 60
+# job of that step in the run_genotyping_tools batches since June 2026. This table holds each tool's
+# (genotyping, combine) limits, used by both the accuracy runs and --benchmark-resources; the comments give the
+# slowest genotyping and combine jobs measured.
+TOOL_TIMEOUT_SECONDS = {
+    "EHv5-bw2-optimized":           (40 * 60 * 60, 95 * 60),   # 788.6 min (1.6M-locus catalog), 30.3 min
+    "IlluminaEHv5":                 (16 * 60 * 60, 95 * 60),   # 309.1 min, 30.3 min
+    "GangSTR":                      (52 * 60 * 60, 40 * 60),   # 1024.2 min, 12.3 min
+    "HipSTR":                       (22 * 60 * 60, 20 * 60),   # 424.8 min, 6.6 min
+    "TRGTv5":                       (3 * 60 * 60, 25 * 60),    # 57.8 min (1M-locus benchmark catalog, ONT 20x), 8.2 min
+    "TRGTv6":                       (3 * 60 * 60, 25 * 60),    # (TRGTv5's; TRGTv6 ran faster on the same inputs)
+    "LongTR":                       (12 * 60 * 60, 25 * 60),   # 232.1 min, 7.6 min
+    "inquiSTR":                     (50 * 60, 15 * 60),        # 15.5 min, 4.9 min
+    "vamos":                        (11 * 60 * 60, 20 * 60),   # 215.7 min, 6.4 min
+    "ATaRVa":                       (13 * 60 * 60, 20 * 60),   # 245.6 min, 5.3 min
+    "EnsembleTR-EH+HipSTR":         (210 * 60, 25 * 60),       # 68.0 min, 8.3 min (both EnsembleTR modes)
+    "EnsembleTR-EH+HipSTR+GangSTR": (210 * 60, 25 * 60),
+}
 
 DEFAULT_OUTPUT_DIR = "gs://str-truth-set-v2/tool_results"
 
@@ -132,28 +143,29 @@ BENCHMARK_TOOL = "EHv5-bw2-optimized"
 # these reuses the already-uploaded catalogs).
 BENCHMARK_CATALOG_SIZES = [2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000]
 
-# Per-tool resource-benchmark config. "cpu" is the VM's provisioned cores (used for VM sizing + the recorded VM
-# metadata); "threads" is how many cores the tool actually uses (Runtime CPU-hours = wall x threads). They can differ
-# (a single-threaded tool provisioned with extra cores just for RAM), so runtime never counts idle cores. GangSTR and
+# Per-tool resource-benchmark config. "cpu" and "memory" mirror the VM the tool's factory provisions by default and
+# are only used for the recorded VM metadata: "cpu" when a job's allocated cores can't be read, and "memory" (the
+# Hail memory tier) always, to compute the recorded VM RAM, so it must match the factory's tier. "threads" is how many cores the tool
+# actually uses (Runtime CPU-hours = wall x threads). They can differ (a single-threaded tool provisioned with extra
+# cores just for RAM), so runtime never counts idle cores. GangSTR and
 # HipSTR run cpu=1 single-threaded on a bed catalog -- HipSTR stays lightweight (~0.5 GB) because the catalog is
 # filtered to loci it can handle (see BENCHMARK_MAX_* above); IlluminaEHv5 uses all 16 cores (--threads 16) on a
 # prefiltered EH json; the bw2 fork reads the EH json directly at cpu=1. Runtime as CPU-hours keeps them comparable.
 BENCHMARK_TOOL_CONFIG = {
-    "EHv5-bw2-optimized": {"cpu": 1,  "threads": 1,  "memory": "highmem",  "job_name": "Run EHv5:optimized-streaming", "catalog": "eh"},
-    "IlluminaEHv5":       {"cpu": 16, "threads": 16, "memory": "highmem",  "job_name": "Run EHv5:streaming",           "catalog": "illumina_eh"},
-    "GangSTR":            {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run GangSTR",                  "catalog": "gangstr"},
-    "HipSTR":             {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run HipSTR",                   "catalog": "hipstr"},
+    "EHv5-bw2-optimized": {"cpu": 1,  "threads": 1,  "memory": "highmem",  "job_name": "Run EHv5:optimized-streaming"},
+    "IlluminaEHv5":       {"cpu": 16, "threads": 16, "memory": "highmem",  "job_name": "Run EHv5:streaming"},
+    "GangSTR":            {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run GangSTR"},
+    "HipSTR":             {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run HipSTR"},
     # Long-read tools (PacBio HiFi / ONT). Each genotypes the SAME 120bp-filtered TRExplorer catalog (converted to the
     # tool's format) on the long-read BAM. cpu/threads match each tool's own default in its hail_batch_pipelines
     # factory; "memory" is only used to report the VM RAM (factories that set no tier get Hail's 3.75 GB/core
-    # "standard" default). "catalog" names the converter that feeds the tool (see _convert_eh_catalog_step) -- vamos
-    # reads the raw EH json in-step so it needs no convert step. TRGT v5/v6 share one factory, selected by "docker".
-    "TRGTv5":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on",                  "catalog": "trgt",   "docker": TRGT_V5_DOCKER_IMAGE},
-    "TRGTv6":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on",                  "catalog": "trgt",   "docker": TRGT_V6_DOCKER_IMAGE},
-    "LongTR":             {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run LongTR on",                "catalog": "longtr"},
-    "vamos":              {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run Vamos on",                 "catalog": "eh"},
-    "ATaRVa":             {"cpu": 4,  "threads": 4,  "memory": "standard",  "job_name": "Run ATaRVa on",                "catalog": "bed"},
-    "inquiSTR":           {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run inquiSTR on",              "catalog": "bed"},
+    # "standard" default).
+    "TRGTv5":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on"},
+    "TRGTv6":             {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run TRGT on"},
+    "LongTR":             {"cpu": 1,  "threads": 1,  "memory": "standard",  "job_name": "Run LongTR on"},
+    "vamos":              {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run Vamos on"},
+    "ATaRVa":             {"cpu": 4,  "threads": 4,  "memory": "standard",  "job_name": "Run ATaRVa on"},
+    "inquiSTR":           {"cpu": 16, "threads": 16, "memory": "standard",  "job_name": "Run inquiSTR on"},
 }
 # Hail Batch RAM per core (GiB) by memory tier, used to report the VM RAM in the recorded metadata.
 HAIL_MEM_GB_PER_CORE = {"lowmem": 0.9, "standard": 3.75, "highmem": 6.5}
@@ -285,14 +297,14 @@ def main():
     # --tool/--data-type/--sample-id/--custom-catalog-path selection args above).
     parser.add_argument("--benchmark-resources", action="store_true",
                         help="Resource-benchmark mode: subsample the TRExplorer catalog to the N most-polymorphic "
-                             "loci for several catalog sizes, run one tool at cpu=1 on each, and record wall-clock "
+                             "loci for several catalog sizes, run one tool on each (on that tool's default VM), and record wall-clock "
                              "runtime, peak RSS, and Hail Batch cost into resource_metrics.json (read by "
                              "docs/tool_comparison_viewer.html). Reuses --output-dir but ignores the "
                              "--tool/--data-type/--sample-id selection args. Run with the tool's combine-skip flag "
                              "(--skip-combine-expansion-hunter-step for the EH tools, --skip-combine-gangstr-step for "
                              "GangSTR, --skip-combine-hipstr-step for HipSTR) so the benchmark doesn't pay for the "
                              "combine step (recorded metrics are genotyping-only).")
-    parser.add_argument("--benchmark-tool", default=BENCHMARK_TOOL, choices=SHORT_READ_TOOLS|LONG_READ_TOOLS,
+    parser.add_argument("--benchmark-tool", default=BENCHMARK_TOOL, choices=sorted(BENCHMARK_TOOL_CONFIG),
                         help="Tool to benchmark in --benchmark-resources mode.")
     parser.add_argument("--benchmark-sample-id", default="HG002", help="Sample to benchmark.")
     parser.add_argument("--benchmark-data-type", default="illumina", help="Sequencing data type to benchmark.")
@@ -333,17 +345,18 @@ def main():
     # require either a non-default --output-dir or an --output-subdir that nests them under a separate path.
     if args.custom_catalog_path and args.output_dir == DEFAULT_OUTPUT_DIR and not args.output_subdir:
         parser.error("--custom-catalog-path is set without also setting --output-dir or --output-subdir")
+    # EnsembleTR reads both the EHv5 json catalog and the HipSTR/GangSTR bed catalogs, which a single custom catalog
+    # can't provide
+    if args.custom_catalog_path and ENSEMBLETR_TOOLS & set(args.tool):
+        parser.error("--custom-catalog-path can't be used with the EnsembleTR tools")
 
     # Precache only the output subtrees actually selected, not the whole bucket. A single
     # precache of "{output_dir}/**/*.*" forces gcloud to list ALL ~90k objects (the ~1200 svgs per combo
     # dominate) and filter client-side -- 5-9 min, the slowest part of every run. Instead precache one narrow
     # "{sample}/{data_type}/{tool}/**/*.tsv.gz" prefix per selected (sample, data_type, tool): each lists only
     # that tool's handful of coverage dirs (seconds). *.tsv.gz covers the add-columns for_comparison table and the
-    # combine-step .tsv.gz outputs, so skip detection works for those steps. It does NOT cover ExpansionHunter's
-    # per-shard genotyping outputs, which are written as json/*.json (create_expansion_hunter_steps step1), so a
-    # plain re-run RE-GENOTYPES EHv5-bw2-optimized/IlluminaEHv5 instead of skipping. To replot those without
-    # re-genotyping, pass --skip-run-expansion-hunter-step --skip-combine-expansion-hunter-step --skip-add-columns-step
-    # together with --force-plot-accuracy-step.
+    # combine-step .tsv.gz outputs, so skip detection works for those steps; the json/*.json* pattern below covers
+    # ExpansionHunter's per-shard genotyping outputs.
     precache_tools = args.tool
     for precache_sample in df.sample_id.unique():
         for precache_data_type in df.loc[df.sample_id == precache_sample, "sequencing_data_type"].unique():
@@ -359,9 +372,6 @@ def main():
     # precache the prefiltered IlluminaEHv5 catalog(s) so the prefilter step is skipped once it already exists
     bp.precache_file_paths(os.path.join(args.filter_vcf_dir, "**/*.for_illumina_eh.json"))
 
-
-    download_to_dir = "../results"
-
     # IlluminaEHv5 prefilter steps, keyed by source EHv5 catalog path so the catalog is filtered once and the step
     # is reused across all IlluminaEHv5 data types/coverages; values are (step, filtered_catalog_path) tuples.
     illumina_eh_prefilter_steps = {}
@@ -370,7 +380,7 @@ def main():
     # across all its data types/coverages/tools; values are (step, catalog_paths_by_tool) tuples.
     variant_catalog_steps = {}
 
-    for row_i, (_, row) in enumerate(df.iterrows()):
+    for _, row in df.iterrows():
         if args.filename_keyword:
             if not any(keyword in row.read_data_path for keyword in args.filename_keyword):
                 continue
@@ -448,13 +458,12 @@ def main():
                                    # branch reads it for EHv5-bw2-optimized's sequence-accuracy allele extraction
             if tool in ("EHv5-bw2-optimized", "IlluminaEHv5"):
                 # Two ExpansionHunter v5 variants, both genotyped with create_expansion_hunter_steps:
-                #   EHv5-bw2-optimized - bw2 fork, --analysis-mode optimized-streaming --improved-genotyping
+                #   EHv5-bw2-optimized - bw2 fork, --analysis-mode optimized-streaming
                 #   IlluminaEHv5       - original Illumina build, --analysis-mode streaming
                 use_illumina_expansion_hunter = (tool == "IlluminaEHv5")
                 if tool == "EHv5-bw2-optimized":
-                    # optimized-streaming implies --improved-genotyping inside create_expansion_hunter_steps.
                     # EHV5_ANALYSIS_MODE overrides this (e.g. "streaming") to benchmark other bw2-fork modes
-                    # with the same binary; cpu/threads/memory then come from EHV5_STREAMING_* as usual.
+                    # with the same binary; the streaming_cpu/threads/memory passed below still apply.
                     analysis_mode = os.environ.get("EHV5_ANALYSIS_MODE", "optimized-streaming")
                 else:  # IlluminaEHv5
                     analysis_mode = "streaming"
@@ -468,7 +477,7 @@ def main():
                     # tolerates them. So prefilter the single unsharded EHv5 catalog to drop those loci before
                     # genotyping. The prefilter step is built once per source catalog (cached in
                     # illumina_eh_prefilter_steps) and reused across all IlluminaEHv5 data types/coverages.
-                    source_eh_catalog_path = next(p for p in repeat_catalog_paths if p.endswith(".EHv5.001_of_001.json"))
+                    source_eh_catalog_path = repeat_catalog_paths[0]
                     if source_eh_catalog_path not in illumina_eh_prefilter_steps:
                         prefilter_step = create_illumina_eh_catalog_prefilter_step(
                             bp,
@@ -483,11 +492,8 @@ def main():
                     catalog_prefilter_step, filtered_catalog_path = illumina_eh_prefilter_steps[source_eh_catalog_path]
                     variant_catalog_file_paths = [filtered_catalog_path]
                 else:
-                    # the streaming EHv5-bw2-optimized variant uses the single unsharded catalog; match the
-                    # exact .EHv5.001_of_001.json so the IlluminaEHv5 prefilter outputs that share the
-                    # EHv5.001_of_001 stem (.for_illumina_eh.json, .without_loci_with_flanking_Ns.json/.filtered_loci.txt)
-                    # are excluded
-                    variant_catalog_file_paths = [p for p in repeat_catalog_paths if p.endswith(".EHv5.001_of_001.json")]
+                    # the streaming EHv5-bw2-optimized variant uses the single unsharded catalog
+                    variant_catalog_file_paths = repeat_catalog_paths
                     # genotyping reads the build-catalogs step's EHv5 json, so gate it on that step
                     catalog_prefilter_step = build_catalogs_step
 
@@ -520,129 +526,22 @@ def main():
                     streaming_memory="highmem",
                     # only worth the extra runtime/JSON-size cost when this tool is actually going to be scored by
                     # the sequence-accuracy benchmark, which is the only consumer of ConsensusSequences
-                    enable_consensus_sequences=(tool in SEQUENCE_ACCURACY_TOOLS))
-            elif tool == "GangSTR":
-                current_step = create_gangstr_steps(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    repeat_spec_file_paths=repeat_catalog_paths,
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # wait for the build-catalogs step that produces this sample's GangSTR bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
-            elif tool == "HipSTR":
-                current_step = create_hipstr_steps(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    regions_bed_file_paths=repeat_catalog_paths,
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # wait for the build-catalogs step that produces this sample's HipSTR bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
-            elif tool in ("TRGTv5", "TRGTv6"):
-                current_step = create_trgt_step(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    trgt_catalog_bed_paths=repeat_catalog_paths,
-                    parse_reference_region_from_locus_id=True,
-                    output_dir=output_dir,
-                    output_prefix= f"{row.sample_id}.{tool}",
-                    docker_image=TRGT_V6_DOCKER_IMAGE if tool == "TRGTv6" else TRGT_V5_DOCKER_IMAGE,
-                    # wait for the build-catalogs step that produces this sample's TRGT bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step,
-                    genotyping_timeout_seconds=TRGT_GENOTYPING_TIMEOUT_SECONDS)
-                current_step.timeout(COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS)
-            elif tool == "LongTR":
-                current_step = create_longtr_steps(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    regions_bed_paths=repeat_catalog_paths,
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # ONT base qualities sit below LongTR's default --min-mean-qual 30, so without a lower
-                    # threshold every ONT read is filtered out and LongTR emits an empty VCF.
-                    min_mean_qual=10 if row.sequencing_data_type == "ONT" else None,
-                    # wait for the build-catalogs step that produces this sample's LongTR bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
-            elif tool == "inquiSTR":
-                current_step = create_inquistr_steps(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    inquistr_catalog_bed_paths=repeat_catalog_paths,
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # wait for the build-catalogs step that produces this sample's loci bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
-            elif tool == "ATaRVa":
-                # ATaRVa reads the same bgzipped + tabix-indexed {sample}.bed.gz loci catalog as inquiSTR
-                current_step = create_atarva_step(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    male_or_female=row.male_or_female,
-                    regions_bed_path=repeat_catalog_paths[0],
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # wait for the build-catalogs step that produces this sample's loci bed (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
-            elif tool == "vamos":
-                # use the unsharded ExpansionHunter catalog json; the vamos step converts it to a vamos catalog
-                current_step = create_vamos_step(
-                    bp,
-                    reference_fasta=REFERENCE_FASTA_PATH,
-                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                    input_bam=row.read_data_path,
-                    input_bai=row.read_data_index_path,
-                    # vamos needs the single unsharded EHv5 catalog; match the exact .EHv5.001_of_001.json so the
-                    # IlluminaEHv5 prefilter outputs sharing the EHv5.001_of_001 stem (.for_illumina_eh.json,
-                    # .without_loci_with_flanking_Ns.json/.filtered_loci.txt) don't make this a multi-catalog list and
-                    # crash the vamos step. A --custom-catalog-path is passed through unfiltered (its filename won't
-                    # contain that token, so filtering would leave an empty list and crash the vamos step).
-                    expansion_hunter_catalog_paths=(
-                        repeat_catalog_paths if args.custom_catalog_path
-                        else [p for p in repeat_catalog_paths if p.endswith(".EHv5.001_of_001.json")]),
-                    output_dir=output_dir,
-                    output_prefix=f"{row.sample_id}.{tool}",
-                    # wait for the build-catalogs step that produces this sample's EHv5 json (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
+                    enable_consensus_sequences=(tool in SEQUENCE_ACCURACY_TOOLS),
+                    genotyping_timeout_seconds=TOOL_TIMEOUT_SECONDS[tool][0])
             elif tool in ENSEMBLETR_TOOLS:
                 # EnsembleTR merges the already-computed per-caller outputs for this (sample, data_type, coverage):
                 # the ExpansionHunter json (from ENSEMBLETR_EH_SOURCE_TOOL) and the HipSTR (+GangSTR) native VCFs.
+                # each caller's outputs for this coverage are under {tool_results_base}/{caller}/{coverage_subdir}
                 tool_results_base = os.path.join(args.output_dir, row.sample_id, row.sequencing_data_type)
-                eh_json_glob = os.path.join(
-                    tool_results_base, ENSEMBLETR_EH_SOURCE_TOOL, f"{coverage_label}_coverage", "json", "*.json*")
+                coverage_subdir = os.path.join(f"{coverage_label}_coverage", args.output_subdir or "")
+                eh_json_glob = os.path.join(tool_results_base, ENSEMBLETR_EH_SOURCE_TOOL, coverage_subdir, "json", "*.json*")
                 eh_json_paths = sorted(x.path for x in hfs.ls(eh_json_glob))
                 if not eh_json_paths:
                     raise ValueError(f"No ExpansionHunter json files found for EnsembleTR at {eh_json_glob}")
                 caller_vcf_paths = {}
                 for caller in ("HipSTR", "GangSTR") if tool == "EnsembleTR-EH+HipSTR+GangSTR" else ("HipSTR",):
-                    caller_catalog_paths = (
-                        [x.path for x in hfs.ls(args.custom_catalog_path)] if args.custom_catalog_path
-                        else [catalog_paths_by_tool[caller]])
                     caller_vcf_paths[caller] = get_per_shard_vcf_paths(
-                        os.path.join(tool_results_base, caller, f"{coverage_label}_coverage"), caller_catalog_paths)
+                        os.path.join(tool_results_base, caller, coverage_subdir), [catalog_paths_by_tool[caller]])
                     missing_vcf_paths = [path for path in caller_vcf_paths[caller] if not hfs.exists(path)]
                     if missing_vcf_paths:
                         raise ValueError(f"EnsembleTR needs {caller}'s vcf(s) for the current catalog, which don't "
@@ -656,17 +555,21 @@ def main():
                     eh_json_paths=eh_json_paths,
                     hipstr_vcf_paths=hipstr_vcf_paths,
                     gangstr_vcf_paths=gangstr_vcf_paths,
-                    variant_catalog_path=(
-                        repeat_catalog_paths[0] if args.custom_catalog_path
-                        else next(p for p in repeat_catalog_paths if p.endswith(".EHv5.001_of_001.json"))),
+                    variant_catalog_path=repeat_catalog_paths[0],
                     output_dir=output_dir,
                     output_prefix=f"{row.sample_id}.{tool}",
                     sample_id=row.sample_id,
                     male_or_female=row.male_or_female,
                     # wait for the build-catalogs step that produces this sample's EHv5 json (None for --custom-catalog-path)
-                    catalog_step=build_catalogs_step)
+                    catalog_step=build_catalogs_step,
+                    genotyping_timeout_seconds=TOOL_TIMEOUT_SECONDS[tool][0])
             else:
-                raise ValueError(f"Unknown tool: {tool}")
+                # wait for the build-catalogs step that produces this sample's catalog (None for --custom-catalog-path)
+                current_step = create_tool_steps(
+                    bp, tool, row, catalog_paths=repeat_catalog_paths, output_dir=output_dir,
+                    output_prefix=f"{row.sample_id}.{tool}", catalog_step=build_catalogs_step)
+            # every tool branch above leaves its combine step in current_step
+            current_step.timeout(TOOL_TIMEOUT_SECONDS[tool][1])
 
 
             # TRGT, LongTR, ATaRVa and HipSTR report an allele sequence in their VCF, so extract those sequences
@@ -714,9 +617,11 @@ def main():
                 tool2="Truth",
                 allele_sequences_step=allele_sequences_step,
                 allele_sequences_path=allele_sequences_path,
-                download_to_dir=download_to_dir)
+                # mirror the output path under ../results, since the table's filename doesn't name the data type
+                # or coverage
+                download_to_dir=os.path.join("../results", os.path.relpath(output_dir, args.output_dir)))
 
-            plot_tool_accuracy_step = create_plot_tool_accuracy_steps(
+            create_plot_tool_accuracy_steps(
                 bp,
                 add_columns_step,
                 tool=tool,
@@ -725,6 +630,65 @@ def main():
                 sample_id=row.sample_id,
                 output_dir=output_dir)
     bp.run()
+
+
+def create_tool_steps(bp, tool, row, *, catalog_paths, output_dir, output_prefix, catalog_step,
+                      parse_reference_region_from_locus_id=True):
+    """Adds the genotyping and combine steps for GangSTR, HipSTR, TRGTv5, TRGTv6, LongTR, inquiSTR, ATaRVa or vamos.
+
+    Shared by the accuracy runs (main) and --benchmark-resources. Each tool runs with its factory's default VM, and its
+    genotyping step gets its TOOL_TIMEOUT_SECONDS limit; the caller sets the returned combine step's.
+
+    Args:
+        bp: the step_pipeline pipeline object.
+        tool (str): the tool name.
+        row: the sample table row of the read data to genotype.
+        catalog_paths (list): gs:// path(s) of the tool's catalog (for vamos, the EHv5 json catalog).
+        output_dir (str): gs:// directory for the outputs.
+        output_prefix (str): filename prefix for the outputs.
+        catalog_step (Step): the step that produces the catalog, or None if it already exists.
+        parse_reference_region_from_locus_id (bool): passed to create_trgt_step.
+
+    Returns:
+        Step: the tool's combine step.
+    """
+    common_args = dict(
+        reference_fasta=REFERENCE_FASTA_PATH,
+        reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
+        input_bam=row.read_data_path,
+        input_bai=row.read_data_index_path,
+        output_dir=output_dir,
+        output_prefix=output_prefix,
+        catalog_step=catalog_step,
+        genotyping_timeout_seconds=TOOL_TIMEOUT_SECONDS[tool][0])
+    if tool == "GangSTR":
+        return create_gangstr_steps(
+            bp, male_or_female=row.male_or_female, repeat_spec_file_paths=catalog_paths, **common_args)
+    if tool == "HipSTR":
+        return create_hipstr_steps(
+            bp, male_or_female=row.male_or_female, regions_bed_file_paths=catalog_paths, **common_args)
+    if tool in ("TRGTv5", "TRGTv6"):
+        return create_trgt_step(
+            bp, male_or_female=row.male_or_female, trgt_catalog_bed_paths=catalog_paths,
+            parse_reference_region_from_locus_id=parse_reference_region_from_locus_id,
+            docker_image=TRGT_V6_DOCKER_IMAGE if tool == "TRGTv6" else TRGT_V5_DOCKER_IMAGE, **common_args)
+    if tool == "LongTR":
+        # ONT base qualities sit below LongTR's default --min-mean-qual 30, so without a lower threshold every ONT read
+        # is filtered out and LongTR emits an empty VCF.
+        return create_longtr_steps(
+            bp, male_or_female=row.male_or_female, regions_bed_paths=catalog_paths,
+            min_mean_qual=10 if row.sequencing_data_type == "ONT" else None, **common_args)
+    if tool == "inquiSTR":
+        return create_inquistr_steps(
+            bp, male_or_female=row.male_or_female, inquistr_catalog_bed_paths=catalog_paths, **common_args)
+    if tool == "ATaRVa":
+        # ATaRVa reads the same bgzipped + tabix-indexed loci bed as inquiSTR, as a single path
+        return create_atarva_step(
+            bp, male_or_female=row.male_or_female, regions_bed_path=catalog_paths[0], **common_args)
+    if tool == "vamos":
+        # vamos reads the single unsharded EHv5 json catalog and converts it to a vamos catalog in-step
+        return create_vamos_step(bp, expansion_hunter_catalog_paths=catalog_paths, **common_args)
+    raise ValueError(f"Unknown tool: {tool}")
 
 
 def run_resource_benchmark(bp, args, df):
@@ -738,14 +702,16 @@ def run_resource_benchmark(bp, args, df):
     the Hail Batch client, and merges resource_metrics.json (the schema read by docs/tool_comparison_viewer.html)
     into the tool_results coverage dir.
 
-    Runtime is recorded as CPU-hours (wall-clock x the VM's cpu count) so tools on different-sized VMs are
-    comparable: GangSTR/HipSTR/EHv5-bw2-optimized run at cpu=1, IlluminaEHv5 at cpu=16 (see BENCHMARK_TOOL_CONFIG).
+    Runtime is recorded as CPU-hours (wall-clock x the tool's thread count, BENCHMARK_TOOL_CONFIG "threads") so tools
+    on different-sized VMs are comparable: GangSTR/HipSTR/EHv5-bw2-optimized run 1 thread, ATaRVa 4, and IlluminaEHv5,
+    TRGT, vamos and inquiSTR 16.
     Each tool's VM (cpu, RAM, preemptible) and full genotyping command line (filenames only) are recorded alongside
     the metrics. The metrics are for the genotyping step ONLY; run with --skip-combine-{expansion-hunter,gangstr,
     hipstr}-step so the benchmark doesn't pay for the downstream combine steps.
 
     The sizes are nested subsets (each is the top-N most-polymorphic loci); note the actual genotyped locus count is
-    smaller than N for tools that filter (HipSTR drops motifs >9bp; IlluminaEHv5 drops flanking-N and >=500bp loci).
+    smaller than N for IlluminaEHv5, whose prefilter drops loci with flanking N's. (The shared catalog is already limited
+    to loci every tool handles, see BENCHMARK_MAX_MOTIF_SIZE_BP and BENCHMARK_MAX_LOCUS_SPAN_BP.)
 
     Args:
         bp: the step_pipeline pipeline object.
@@ -791,10 +757,13 @@ def run_resource_benchmark(bp, args, df):
     # 1. Query TRExplorer for the top max(sizes) loci by HPRC256_Stdev, build nested EH catalogs, upload to GCS.
     #    (GangSTR/HipSTR convert these to bed; IlluminaEHv5 prefilters them; the bw2 EH fork reads them directly.)
     #    The 120bp-filtered nested catalogs depend only on (bigquery_table, sizes, filter params) -- NOT on the
-    #    sample / coverage / tool -- so every combo shares ONE catalog dir (keyed by the filter params so a filter
-    #    change can't silently reuse stale catalogs), and _build_trexplorer_catalogs skips any size already uploaded.
-    shared_catalogs_dir = os.path.join(args.output_dir, "resource_benchmark",
-                                       f"shared_catalogs_span{BENCHMARK_MAX_LOCUS_SPAN_BP}_motif{BENCHMARK_MAX_MOTIF_SIZE_BP}")
+    #    sample / coverage / tool -- so every combo shares ONE catalog dir (keyed by the table and the filter params
+    #    so a new table or a filter change can't silently reuse stale catalogs), and _build_trexplorer_catalogs skips
+    #    any size already uploaded.
+    shared_catalogs_dir = os.path.join(
+        args.output_dir, "resource_benchmark",
+        f"shared_catalogs_{args.trexplorer_bigquery_table.split('.')[-1]}"
+        f"_span{BENCHMARK_MAX_LOCUS_SPAN_BP}_motif{BENCHMARK_MAX_MOTIF_SIZE_BP}")
     eh_catalog_paths = _build_trexplorer_catalogs(args.trexplorer_bigquery_table, sizes, shared_catalogs_dir)
 
     # 2. Per catalog size: build the tool's catalog (convert/prefilter as needed) + one genotyping step on the tool's
@@ -816,7 +785,7 @@ def run_resource_benchmark(bp, args, df):
                 analysis_mode = "streaming"
             else:
                 prefilter_step, catalog_path, analysis_mode = None, eh_catalog, "optimized-streaming"
-            create_expansion_hunter_steps(
+            combine_step, _ = create_expansion_hunter_steps(
                 bp,
                 reference_fasta=REFERENCE_FASTA_PATH,
                 reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
@@ -834,118 +803,26 @@ def run_resource_benchmark(bp, args, df):
                 num_shards=1,
                 streaming_cpu=1,
                 streaming_threads=1,
-                streaming_memory="highmem")
-        elif tool == "GangSTR":
-            convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "GangSTR", size,
-                                                              os.path.join(size_dir, "catalog"))
-            create_gangstr_steps(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                repeat_spec_file_paths=[bed_path],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                catalog_step=convert_step)
-        elif tool == "HipSTR":
-            convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "HipSTR", size,
-                                                              os.path.join(size_dir, "catalog"))
-            create_hipstr_steps(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                regions_bed_file_paths=[bed_path],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
+                streaming_memory="highmem",
+                genotyping_timeout_seconds=TOOL_TIMEOUT_SECONDS[tool][0])
+        else:
+            if tool == "vamos":
+                # vamos converts the EH json to its own motif catalog in-step, so it reads the raw EH catalog directly
+                convert_step, catalog_path = None, eh_catalog
+            else:
+                convert_step, catalog_path = _convert_eh_catalog_step(
+                    bp, eh_catalog, "TRGT" if tool in ("TRGTv5", "TRGTv6") else tool, size,
+                    os.path.join(size_dir, "catalog"), reference_fasta=REFERENCE_FASTA_PATH,
+                    reference_fasta_fai=REFERENCE_FASTA_FAI_PATH)
+            combine_step = create_tool_steps(
+                bp, tool, row, catalog_paths=[catalog_path], output_dir=size_dir, output_prefix=output_prefix,
                 catalog_step=convert_step,
-                cpu=BENCHMARK_TOOL_CONFIG["HipSTR"]["cpu"],
-                memory=BENCHMARK_TOOL_CONFIG["HipSTR"]["memory"])
-        elif tool in ("TRGTv5", "TRGTv6"):
-            convert_step, bed_path = _convert_eh_catalog_step(
-                bp, eh_catalog, "TRGT", size, os.path.join(size_dir, "catalog"),
-                reference_fasta=REFERENCE_FASTA_PATH, reference_fasta_fai=REFERENCE_FASTA_FAI_PATH)
-            create_trgt_step(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                trgt_catalog_bed_paths=[bed_path],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                # the downstream json conversion derives the ReferenceRegion from the TRGT VCF's own coords (the
+                # the downstream TRGT json conversion derives the ReferenceRegion from the VCF's own coords (the
                 # single-motif catalog takes the --parse-genotype-from-AL-field path), so it never has to parse the
                 # catalog's locus-id -- keeping the genotyping step from failing on an unexpected TRID format.
-                parse_reference_region_from_locus_id=False,
-                cpu=BENCHMARK_TOOL_CONFIG[tool]["cpu"],
-                docker_image=BENCHMARK_TOOL_CONFIG[tool]["docker"],
-                catalog_step=convert_step,
-                genotyping_timeout_seconds=TRGT_GENOTYPING_TIMEOUT_SECONDS).timeout(COMBINE_TRGT_OUTPUTS_TIMEOUT_SECONDS)
-        elif tool == "LongTR":
-            convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "LongTR", size,
-                                                              os.path.join(size_dir, "catalog"))
-            create_longtr_steps(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                regions_bed_paths=[bed_path],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                # ONT reads are noisier; match the main pipeline's ONT quality floor
-                min_mean_qual=(10 if args.benchmark_data_type == "ONT" else None),
-                catalog_step=convert_step)
-        elif tool == "vamos":
-            # vamos converts the EH json to its own motif catalog IN-STEP, so it reads the raw EH catalog directly
-            # (no separate convert step); cpu drives both the CRAM/BAM scan threads and vamos -t.
-            create_vamos_step(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                expansion_hunter_catalog_paths=[eh_catalog],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                cpu=BENCHMARK_TOOL_CONFIG["vamos"]["cpu"])
-        elif tool == "ATaRVa":
-            convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "ATaRVa", size,
-                                                              os.path.join(size_dir, "catalog"))
-            create_atarva_step(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                regions_bed_path=bed_path,   # ATaRVa takes a single bed path (not a list)
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                cpu=BENCHMARK_TOOL_CONFIG["ATaRVa"]["cpu"],
-                catalog_step=convert_step)
-        elif tool == "inquiSTR":
-            convert_step, bed_path = _convert_eh_catalog_step(bp, eh_catalog, "inquiSTR", size,
-                                                              os.path.join(size_dir, "catalog"))
-            create_inquistr_steps(
-                bp,
-                reference_fasta=REFERENCE_FASTA_PATH,
-                reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                input_bam=row.read_data_path,
-                input_bai=row.read_data_index_path,
-                male_or_female=row.male_or_female,
-                inquistr_catalog_bed_paths=[bed_path],
-                output_dir=size_dir,
-                output_prefix=output_prefix,
-                cpu=BENCHMARK_TOOL_CONFIG["inquiSTR"]["cpu"],
-                catalog_step=convert_step)
+                parse_reference_region_from_locus_id=False)
+        # every tool branch above leaves its combine step in combine_step
+        combine_step.timeout(TOOL_TIMEOUT_SECONDS[tool][1])
 
     # 3. Submit + wait. bp.run() blocks unless --no-wait, and returns the hail batch handle (result.id).
     result = bp.run()
@@ -974,15 +851,7 @@ def _scrape_and_write(batch_id, billing_project, sizes, tool, coverage_dir):
     """Scrape a finished benchmark batch and merge its metrics + provenance + VM metadata into resource_metrics.json."""
     print(f"Scraping metrics from finished batch {batch_id} ...")
     metrics_by_size, vm = _scrape_benchmark_metrics(batch_id, billing_project, sizes, tool)
-    _write_resource_metrics_json(metrics_by_size, sizes, tool, coverage_dir, vm or _benchmark_vm(tool))
-
-
-def _benchmark_vm(tool):
-    """Table/env fallback VM metadata for this tool: {cpu, mem_gb, preemptible} (used when no job was scraped)."""
-    cfg = BENCHMARK_TOOL_CONFIG[tool]
-    preemptible = os.environ.get("NONPREEMPTIBLE", "").lower() not in ("1", "true", "yes")
-    return {"cpu": cfg["cpu"], "mem_gb": round(cfg["cpu"] * HAIL_MEM_GB_PER_CORE[cfg["memory"]], 2),
-            "preemptible": preemptible}
+    _write_resource_metrics_json(metrics_by_size, sizes, tool, coverage_dir, vm or _read_job_vm({}, tool))
 
 
 def _read_job_vm(status, tool):
@@ -991,7 +860,7 @@ def _read_job_vm(status, tool):
     cpu is the actual allocated cores (msec_mcpu / duration_ms / 1000, Hail's own accounting); preemptible is read
     from the cost_breakdown resource strings (which carry a preemptible/nonpreemptible token); RAM is the provisioned
     tier RAM for that cpu count (cpu x HAIL_MEM_GB_PER_CORE[tier]). Falls back to BENCHMARK_TOOL_CONFIG + env when a
-    field can't be read from the job.
+    field can't be read from the job, so an empty status gives the table/env VM (used when no job was scraped).
     """
     cfg = BENCHMARK_TOOL_CONFIG[tool]
     cpu = cfg["cpu"]
@@ -1151,7 +1020,7 @@ def _scrape_benchmark_metrics(batch_id, billing_project, sizes, tool):
     'trexplorer_top_{size}' token in the job name, the wall-clock runtime and peak RSS from the /usr/bin/time --verbose
     output in the job log, and the cost of the job's completed attempt from the Hail Batch client (preempted attempts
     are excluded, see _compute_cost_of_completed_attempt). Runtime is reported as CPU-hours (wall-clock x
-    the job's actual allocated cpu) so different-VM tools are comparable; memory as peak RSS in GB. For each size it
+    the tool's thread count) so different-VM tools are comparable; memory as peak RSS in GB. For each size it
     also records the batch id, job id, and the sanitized genotyping command line (from that job's `set -x` echo) so
     every data point is traceable back to the job that produced it.
 
@@ -1199,7 +1068,7 @@ def _scrape_benchmark_metrics(batch_id, billing_project, sizes, tool):
         cost = _compute_cost_of_completed_attempt(job, status.get("cost"))
 
         # runtime CPU-hours = wall-clock x the cores the tool actually uses (its thread count), NOT the provisioned
-        # cpu -- e.g. HipSTR is single-threaded on a cpu=2 VM (2nd core only for RAM), so its idle core isn't counted.
+        # cpu, so a single-threaded tool given extra cores just for RAM isn't charged for its idle cores.
         threads = BENCHMARK_TOOL_CONFIG[tool]["threads"]
         if vm is None:
             vm = _read_job_vm(status, tool)   # VM record still uses the provisioned cpu (read from the job)
@@ -1225,7 +1094,7 @@ def _scrape_benchmark_metrics(batch_id, billing_project, sizes, tool):
         memory_gb = None
         rss_match = re.search(r"Maximum resident set size \(kbytes\): (\d+)", main_log)
         if rss_match:
-            memory_gb = int(rss_match.group(1)) / 1e6
+            memory_gb = int(rss_match.group(1)) * 1024 / 1e9   # KiB -> GB
 
         # the tool's own command (strip the /usr/bin/time --verbose measurement wrapper), filenames only
         command = None
@@ -1285,7 +1154,7 @@ def _write_resource_metrics_json(metrics_by_size, sizes, tool, coverage_dir, vm)
     (null where not measured), so each data point is traceable to the batch+job that produced it; vm is per-tool.
 
     A single benchmark run only covers one tool and the --benchmark-catalog-sizes it was given, but the viewer's
-    "all" mode overlays every tool and the full-range plan re-runs with more sizes; so this reads any existing file
+    "all" mode overlays every tool and a later run may add more catalog sizes; so this reads any existing file
     and MERGES (union of catalog_sizes, this tool's arrays + metadata re-aligned and added/updated) rather than
     overwriting, which would discard previously recorded sizes/tools.
     """
@@ -1437,6 +1306,7 @@ def create_illumina_eh_catalog_prefilter_step(bp, *, eh_catalog_path, reference_
         cpu=2,
         memory="standard",
         storage="20Gi",
+        timeout=25 * 60,  # ~3x the slowest measured prefilter job (7.7 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
     step.command("set -ex")
@@ -1578,6 +1448,7 @@ def create_extract_expansion_hunter_allele_sequences_step(bp, combine_step, *, j
         cpu=4,
         memory="highmem",
         storage="20Gi",
+        timeout=15 * 60,  # ~3x the slowest measured extract job (4.1 min)
         localize_by=Localize.GSUTIL_COPY,
         output_dir=output_dir)
 
@@ -1669,7 +1540,7 @@ except pd.errors.EmptyDataError:
     # --min-mean-qual fix), so the combined variants table is an empty gzip. Keep going with an empty table:
     # add_tool_results_columns.py marks every truth-set locus as a No Call for this tool.
     df = pd.DataFrame()
-df.loc[:, "Coverage"] = "{coverage_label}"
+df["Coverage"] = "{coverage_label}"  # unlike df.loc[:, ...], this also works on the empty table
 print(f"Writing {{len(df):,d}} rows to {local_tool_results_input}")
 df.to_csv("{local_tool_results_input}", sep="\\t", index=False, header=True)
 EOF
@@ -1728,13 +1599,20 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
         timeout=305 * 60,  # ~3x the slowest measured plot job (101.5 min)
         output_dir=output_dir)
 
-    local_variants_tsv, local_alleles_tsv = plot_tool_accuracy_step.use_previous_step_outputs_as_inputs(add_columns_step)
+    # the plots read only the alleles table, so localize just that one of the add-columns step's outputs
+    plot_tool_accuracy_step.depends_on(add_columns_step)
+    local_alleles_tsv = plot_tool_accuracy_step.input(next(
+        o.output_path for o in add_columns_step.get_outputs() if o.output_path.endswith(".alleles.tsv.gz")))
 
     plot_tool_accuracy_step.command("set -ex")
 
-    # The plot script stratifies internally by purity bin, IsPureRepeat, and no-call loci, so each invocation produces
-    # many svg files. They're all captured below with a wildcard output.
-    for min_motif_size, max_motif_size in MOTIF_SIZE_BINS:
+    # The plot script stratifies internally by purity bin and no-call loci, so each invocation produces many svg files.
+    # They're all captured below with a wildcard output. (None, None) generates the unstratified 2bp-to-50bp-motifs plot
+    # (".all_motifs", the viewer's "2-50bp" bin) by running the script in its default mode; --all-motifs-only restricts
+    # that mode to the all_motifs plot so it doesn't also emit the unused coarse-bin svgs.
+    for min_motif_size, max_motif_size in MOTIF_SIZE_BINS + [(None, None)]:
+        motif_args = ("--all-motifs-only " if min_motif_size is None
+                      else f"--min-motif-size {min_motif_size} --max-motif-size {max_motif_size} ")
         plot_tool_accuracy_step.command(
             f"python3 -u /str-truth-set/figures_and_tables/plot_tool_accuracy_by_allele_size.py "
             "--verbose "
@@ -1742,28 +1620,11 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
             f"--coverage {coverage_label} "
             f"--sequencing-data-type {sequencing_data_type} "
             "--q-threshold 0 "
-            f"--min-motif-size {min_motif_size} "
-            f"--max-motif-size {max_motif_size} "
+            f"{motif_args}"
             "--image-type svg "
             "--show-title "
             f"{local_alleles_tsv} ")
         plot_tool_accuracy_step.command("ls -lhrt")
-
-    # Also generate the unstratified "all motif sizes" plot (".all_motifs", surfaced as the "all" bin in the viewer)
-    # by running the script in its default mode with no --min/--max-motif-size. --all-motifs-only restricts that mode to
-    # the all_motifs plot so it no longer emits the unused .2bp_motifs/.3to6bp_motifs/.25to50bp_motifs coarse-bin svgs.
-    plot_tool_accuracy_step.command(
-        f"python3 -u /str-truth-set/figures_and_tables/plot_tool_accuracy_by_allele_size.py "
-        "--verbose "
-        f"--tool {tool} "
-        f"--coverage {coverage_label} "
-        f"--sequencing-data-type {sequencing_data_type} "
-        "--q-threshold 0 "
-        "--all-motifs-only "
-        "--image-type svg "
-        "--show-title "
-        f"{local_alleles_tsv} ")
-    plot_tool_accuracy_step.command("ls -lhrt")
 
     # gzip each svg in place (keeping the .svg name) and upload it with the content headers set inline on the cp via
     # step.output's content_encoding/content_type, so the browser fetches the .svg URL, receives gzipped bytes (it

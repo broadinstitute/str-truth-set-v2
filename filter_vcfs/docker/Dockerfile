@@ -35,11 +35,10 @@ RUN wget -q https://github.com/samtools/htslib/releases/download/${SAMTOOLS_VERS
     && make clean
 
 # install gcloud
-ENV GCLOUD_SDK_VERISON="481.0.0"
+ENV GCLOUD_SDK_VERISON="596.0.1"
 RUN wget https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz \
     && tar xzf google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz \
     && /google-cloud-sdk/install.sh -q \
-    && /google-cloud-sdk/bin/gcloud components update --quiet \
     && rm google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz
 
 ENV PATH=/google-cloud-sdk/bin:$PATH
