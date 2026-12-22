@@ -1,12 +1,12 @@
 set -ex
 
-# TRGT v6.0.0-rc1 on every long-read combo TRGTv5 was run on (HG002 pacbio 37/30/20/8x, ONT 26/20/8x, Iso-Seq 9G;
+# TRGT v6.0.0-rc2 on every long-read combo TRGTv5 was run on (HG002 pacbio 37/30/20/8x, ONT 26/20/8x, Iso-Seq 9G;
 # CHM1_CHM13 pacbio 30x). It genotypes the same per-sample TRGT catalogs as TRGTv5 (so the build-catalogs step is
 # skipped) and is scored like TRGTv5's 2026-11-01 rescore, on the combined_43_catalog truth set restricted to the
 # catalog loci.
-# TRGT 6.0.0-rc1 refuses the HG002 ONT 26x BAM (raw_data/HG002/ONT/HG002.bam) with "Failed to validate BAM source ...
-# invalid record", because its @RG lines have empty PU: and DT: fields. On 2026-12-20 that combo was run on a copy
-# reheadered without them (reads unchanged), made in a Hail Batch job with samtools 1.20:
+# TRGT 6.0.0-rc1 and rc2 refuse the HG002 ONT 26x BAM (raw_data/HG002/ONT/HG002.bam) with "Failed to validate BAM
+# source ... invalid record", because its @RG lines have empty PU: and DT: fields. That combo (accuracy and resource
+# benchmark) was run on a copy reheadered without them (reads unchanged), made in a Hail Batch job with samtools 1.20:
 #   samtools view -H HG002.bam | sed -E '/^@RG/{s/\tPU:(\t|$)/\1/; s/\tDT:(\t|$)/\1/}' > header.sam
 #   samtools reheader header.sam HG002.bam > HG002.reheadered.bam && samtools index HG002.reheadered.bam
 # The copy was written to gs://bw2-delete-after-5-days/trgt_v6/raw_data/HG002/ONT/HG002.bam (deleted automatically
@@ -21,7 +21,7 @@ python3 run_genotyping_tools.py \
   --restrict-truth-set-to-tool-catalog-loci \
   --skip-build-variant-catalogs-step
 
-# TRGT v6.0.0-rc1 resource benchmark, on the same sample / data type / coverage combos and catalog sizes as TRGTv5's.
+# TRGT v6.0.0-rc2 resource benchmark, on the same sample / data type / coverage combos and catalog sizes as TRGTv5's.
 for args in "HG002 pacbio downsampled_to_30x" "HG002 ONT downsampled_to_20x" "CHM1_CHM13 pacbio CHM1_CHM13.bam"; do
   set -- $args
   python3 run_genotyping_tools.py --benchmark-resources --benchmark-tool TRGTv6 \
