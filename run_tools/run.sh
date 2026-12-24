@@ -1,5 +1,47 @@
 set -ex
 
+# ExpansionHunter v7 (the Rust rewrite, bw2/ExpansionHunter cc07c93) replaced the C++ build as EHv5-bw2-optimized
+# (same tool key, labeled "bw2/EHv7 (optimized-streaming)"). Its image is built by
+# str-truth-set/tool_comparison/hail_batch_pipelines/docker/expansion_hunter_v7. Accuracy, on every short-read combo
+# EHv5-bw2-optimized was run on, with the same catalogs and truth set as before:
+python3 run_genotyping_tools.py \
+  --data-type illumina --data-type element --data-type illumina_exome --data-type illumina_rnaseq \
+  --tool EHv5-bw2-optimized \
+  --sample-id HG002 --sample-id CHM1_CHM13 \
+  --truth-set-catalog-name combined_43_catalog \
+  --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step \
+  --force
+
+# EnsembleTR reads the EHv5-bw2-optimized json, so it was rerun after the run above finished
+python3 run_genotyping_tools.py \
+  --data-type illumina --data-type illumina_exome \
+  --tool EnsembleTR-EH+HipSTR --tool EnsembleTR-EH+HipSTR+GangSTR \
+  --sample-id HG002 --sample-id CHM1_CHM13 \
+  --truth-set-catalog-name combined_43_catalog \
+  --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step \
+  --force
+python3 run_genotyping_tools.py \
+  --data-type element \
+  --tool EnsembleTR-EH+HipSTR \
+  --sample-id HG002 \
+  --truth-set-catalog-name combined_43_catalog \
+  --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step \
+  --force
+
+# EH v7 resource benchmark, on the same sample / data type / coverage combos as the C++ build's
+for args in "HG002 illumina downsampled_to_10x" "HG002 illumina downsampled_to_20x" "HG002 illumina HG002.pcr_free.cram" \
+    "CHM1_CHM13 illumina CHM1_CHM13_WGS2.cram" "CHM1_CHM13 illumina_exome CHMI_CHMI3_Nex1.cram"; do
+  set -- $args
+  python3 run_genotyping_tools.py --benchmark-resources --benchmark-tool EHv5-bw2-optimized \
+    --benchmark-sample-id $1 --benchmark-data-type $2 --benchmark-coverage-keyword $3 \
+    --skip-combine-expansion-hunter-step \
+    --truth-set-catalog-name combined_43_catalog \
+    --force
+done
+
 # TRGT v6.0.0-rc2 on every long-read combo TRGTv5 was run on (HG002 pacbio 37/30/20/8x, ONT 26/20/8x, Iso-Seq 9G;
 # CHM1_CHM13 pacbio 30x). It genotypes the same per-sample TRGT catalogs as TRGTv5 (so the build-catalogs step is
 # skipped) and is scored like TRGTv5's 2026-11-01 rescore, on the combined_43_catalog truth set restricted to the
