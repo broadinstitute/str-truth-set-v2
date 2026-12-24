@@ -61,7 +61,8 @@
         /* match Semantic's ".ui.form .field" specificity so our spacing wins (it zeroes margin-right) */
         .ui.form .field { display: inline-block; margin: 0 20px 0 0; vertical-align: middle; }
         .muted { color: #999; margin-left: 10px; }
-        .dt-group-label { color: #888; font-size: 0.8em; font-family: Consolas, "Courier New", monospace; margin: 0 6px 0 0; }
+        .dt-groups { display: inline-block; vertical-align: top; }   /* the short-read and long-read lines start at the same x */
+        .dt-group-label { display: inline-block; min-width: 11ch; color: #888; font-size: 0.8em; font-family: Consolas, "Courier New", monospace; margin: 0 6px 0 0; }
         .rank-pct { color: #80BF75; font-weight: bold; }
         #plot-wrap, #seq-plot-wrap { margin-top: 0; }
         #plot-status, #seq-plot-status { color: #b00; padding: 8px 0; min-height: 1.2em; font-size: 15px; }
@@ -95,7 +96,7 @@
             <li id="datatype-li">
                 <span class="facet-label">Sequencing Type:</span>
                 <span class="navlinks">[<a class="prev-button" id="prev-datatype" href="#">←</a> <a class="next-button" id="next-datatype" href="#">→</a>]</span>
-                <span id="datatype-radios"></span>
+                <span id="datatype-radios" class="dt-groups"></span>
             </li>
             <li>
                 <span class="facet-label">Coverage:</span>
@@ -127,7 +128,7 @@
                 <span id="ranking-row" style="vertical-align:middle; padding-left:10px"></span>
             </li>
             <li style="list-style:none; margin-left:-22px">
-                <span class="facet-label">Count as correct:</span>
+                <span class="facet-label" style="padding-left:14px"><span style="color:#999; font-weight:normal">&#x2514;</span> Count as correct:</span>
                 <span id="ranking-metric-radios"></span>
             </li>
             <li style="list-style:none; margin:32px 0 0 -22px; line-height:2.4">
@@ -194,7 +195,7 @@
             <li>
                 <span class="facet-label">Sequencing Type:</span>
                 <span class="navlinks">[<a class="prev-button" id="prev-seq-datatype" href="#">←</a> <a class="next-button" id="next-seq-datatype" href="#">→</a>]</span>
-                <span id="seq-datatype-radios"></span>
+                <span id="seq-datatype-radios" class="dt-groups"></span>
             </li>
             <li>
                 <span class="facet-label">Coverage:</span>
@@ -283,7 +284,7 @@
             <li>
                 <span class="facet-label">Sequencing Type:</span>
                 <span class="navlinks">[<a class="prev-button" id="prev-res-datatype" href="#">←</a> <a class="next-button" id="next-res-datatype" href="#">→</a>]</span>
-                <span id="res-datatype-radios"></span>
+                <span id="res-datatype-radios" class="dt-groups"></span>
             </li>
             <li>
                 <span class="facet-label">Coverage:</span>
@@ -377,7 +378,7 @@ const DATA_TYPES = {
     illumina_exome:  { label: "Illumina Exome",  tools: ["EHv5-bw2-optimized", "IlluminaEHv5", "GangSTR", "HipSTR", "EnsembleTR-EH+HipSTR", "EnsembleTR-EH+HipSTR+GangSTR"] },
     element:         { label: "Element",         tools: ["EHv5-bw2-optimized", "HipSTR", "EnsembleTR-EH+HipSTR"] },
     illumina_rnaseq: { label: "Illumina RNA-seq",tools: ["EHv5-bw2-optimized", "HipSTR"] },
-    pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    pacbio:          { label: "PacBio (Sequel II)", tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
     pacbio_sprq:     { label: "PacBio (SPRQ)",    tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
     pacbio_sprq_nx:  { label: "PacBio (SPRQ-Nx)", tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
     ONT:             { label: "ONT",             tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
@@ -511,11 +512,11 @@ function renderSampleRadios(name) {
     $(`#${name}-radios`).html(SAMPLES.map((s,i)=>radio(name,s.id,s.label,i===0)).join(''));
     $(`#${name}-radios .ui.checkbox`).checkbox();
 }
-// types: the technologies to offer, in DATATYPE_GROUPS order; short-read then long-read, all on one row.
+// types: the technologies to offer, in DATATYPE_GROUPS order; short-read on one line, long-read on the next.
 function renderDataTypeRadios(name, types) {
     const isShort = d => DATATYPE_GROUPS[0][1].includes(d);
     const group = (arr, label) => arr.length
-        ? `<span class="dt-group-label">${label}</span>` + arr.map(d => radio(name, d, DATA_TYPES[d].label, d === types[0])).join('')
+        ? `<div><span class="dt-group-label">${label}</span>` + arr.map(d => radio(name, d, DATA_TYPES[d].label, d === types[0])).join('') + `</div>`
         : '';
     $(`#${name}-radios`).html(group(types.filter(isShort), "short read:") + group(types.filter(d => !isShort(d)), "long read:"));
     $(`#${name}-radios .ui.checkbox`).checkbox();
