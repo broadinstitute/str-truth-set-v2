@@ -534,7 +534,7 @@ function renderTools() {
 }
 function renderCoverages() { renderCoverageRadios("coverage", currentSampleObj().coverages[currentDataType()]); }
 function renderStatic() {
-    $('#motif-radios').html(MOTIFS.map((m,i)=>radio("motif",m.token,m.label,i===7)).join(''));      // default 2-6bp (index 7 after the leading "2-50bp" bin)
+    $('#motif-radios').html(MOTIFS.map((m,i)=>radio("motif",m.token,m.label,i===0)).join(''));      // default 2-50bp (index 0)
     $('#genotype-radios').html(GENOTYPES.map((g,i)=>radio("genotype",g.token,g.label,i===0)).join(''));
     $('#purity-radios').html(PURITIES.map((p,i)=>radio("purity",p.token||"",p.label,i===0)).join(''));
     $('#chrom-radios').html(CHROM_CLASSES.map((c,i)=>radio("chrom",c.token||"",c.label,i===0)).join(''));
@@ -670,7 +670,7 @@ function renderSeqTools() {
 }
 function renderSeqCoverages() { renderCoverageRadios("seq-coverage", seqSampleObj().coverages[seqDataType()]); }
 function renderSeqStatic() {
-    $('#seq-motif-radios').html(MOTIFS.map((m,i)=>radio("seq-motif",m.token,m.label,i===7)).join(''));   // default 2-6bp, as in the accuracy section
+    $('#seq-motif-radios').html(MOTIFS.map((m,i)=>radio("seq-motif",m.token,m.label,i===0)).join(''));   // default 2-50bp, as in the accuracy section
     $('#seq-genotype-radios').html(GENOTYPES.map((g,i)=>radio("seq-genotype",g.token,g.label,i===0)).join(''));
     $('#seq-metric-radios').html(SEQ_METRICS.map((m,i)=>radio("seq-metric",m.token,m.label,i===0)).join(''));
 }
