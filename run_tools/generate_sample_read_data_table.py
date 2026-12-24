@@ -1,7 +1,7 @@
 """This script creates a table of GRCh38-aligned read data files. The columns are:
 
 sample_id
-sequencing_data_type :  "ONT", "pacbio", "illumina", "element", "ultima"
+sequencing_data_type :  "ONT", "pacbio", "pacbio_sprq", "pacbio_sprq_nx", "illumina", "element", "ultima"
 read_data_path
 read_data_index_path
 """
@@ -113,6 +113,19 @@ df = pd.concat([df, pd.DataFrame([{
 	"read_data_index_path": "gs://str-truth-set-v2/raw_data/HG002/pacbio/HG002.bam.bai",
 	"depth_stats_path":     "gs://str-truth-set-v2/raw_data/HG002/pacbio/HG002.total_depth.txt",
 }, {
+	# the two Revio datasets were copied from PacBio's public data by align_pacbio/copy_hg002_revio_bams.py
+	"sample_id": "HG002",   # aka. NA24385
+	"sequencing_data_type": "pacbio_sprq",
+	"read_data_path":       "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq/HG002.sprq.bam",
+	"read_data_index_path": "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq/HG002.sprq.bam.bai",
+	"depth_stats_path":     "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq/HG002.sprq.total_depth.txt",
+}, {
+	"sample_id": "HG002",   # aka. NA24385
+	"sequencing_data_type": "pacbio_sprq_nx",
+	"read_data_path":       "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq_nx/HG002.sprq_nx.bam",
+	"read_data_index_path": "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq_nx/HG002.sprq_nx.bam.bai",
+	"depth_stats_path":     "gs://str-truth-set-v2/raw_data/HG002/pacbio_sprq_nx/HG002.sprq_nx.total_depth.txt",
+}, {
 	"sample_id": "HG002",   # aka. NA24385
 	"sequencing_data_type": "ONT",
 	#"read_data_path":       "gs://fc-7891e5cf-0a7a-4c2f-8a18-0d05b27c53ab/GRCh38/ONTWholeGenome/NA24385/alignments/NA24385.bam",
@@ -164,7 +177,8 @@ for _, row in df[~df["depth_stats_path"].apply(lambda p: files_exist([p]) if pd.
 
 	stats = hfs.ls(row.read_data_path)
 	read_data_size = max(50, int(stats[0].size/10**9))  # at least 50 Gb
-	s1 = bp.new_step(f"depth: {row.sample_id} {row.sequencing_data_type}", image=FILTER_VCFS_DOCKER_IMAGE, arg_suffix="depth", cpu=1, storage=f"{read_data_size + 20}Gi")
+	s1 = bp.new_step(f"depth: {row.sample_id} {row.sequencing_data_type}", image=FILTER_VCFS_DOCKER_IMAGE, arg_suffix="depth", cpu=1, storage=f"{read_data_size + 20}Gi",
+					 timeout=2 * 60 * 60)  # ~3x the estimated 40 min for a 70Gb BAM (localize it, then run mosdepth)
 	s1.switch_gcloud_auth_to_user_account()
 	local_fasta, _ = s1.inputs(REFERENCE_FASTA_PATH, REFERENCE_FASTA_INDEX_PATH, localize_by=Localize.COPY)
 	local_bam, _ = s1.inputs(row.read_data_path, row.read_data_index_path, localize_by=Localize.GSUTIL_COPY)
@@ -187,7 +201,7 @@ bp.run()
 
 # download depth stats and add them to the table
 def read_depth_stats(path):
-	if not files_exist([path]):
+	if not hfs.exists(path):  # files_exist would return its cached answer from before the depth step ran
 		return None
 
 	with open_file(path) as f:

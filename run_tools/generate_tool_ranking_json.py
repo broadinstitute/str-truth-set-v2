@@ -5,7 +5,9 @@ For every bin combination the viewer exposes (motif size x genotype x coverage x
 "...got N out of M alleles (P%) within ±1 repeat of the truth" number in the plot titles -- and writes one JSON per
 (sample, sequencing data type) that the front-end loads to render the ranking row. Green alleles are within ±1
 repeat of the truth (±2-4 repeats for alleles over 120 repeats), except that a reference call paired with a
-non-reference true allele is counted as Called Het Ref / Called Hom Ref instead.
+non-reference true allele is counted as Called Het Ref / Called Hom Ref instead. It also computes the percent of
+alleles with exactly the true repeat count (the darker of the plots' two green bins). Loci where the sample matches the
+reference are scored separately, from the --hom-ref-loci results, under the HOMREF genotype.
 
 The scored-allele filters, the hue/bin classification, the chromosome-class x purity subsets, the motif-size and
 genotype filters and the HipSTR motif-size rule are imported from
@@ -18,6 +20,7 @@ generate_seq_tool_ranking_json.py reuses this module's bins, score_bins and its 
 
 Input  (already produced by run_genotyping_tools.py):
     gs://.../tool_results/{sample}/{dtype}/{tool}/{cov}_coverage/*.with_{tool}_vs_Truth_columns.alleles.tsv.gz
+    gs://.../tool_results/{sample}/{dtype}/{tool}/{cov}_coverage/hom_ref_loci/*.with_{tool}_vs_Truth_columns.alleles.tsv.gz
 Output (one per sample x dtype):
     gs://.../tool_results/{sample}/{dtype}/rankings.json
 
@@ -25,9 +28,10 @@ JSON shape -- keyed by the SVG filename "middle" (everything between the
 "tool_accuracy_by_true_allele_size." prefix and the ".{tool}.svg" suffix), which is exactly the key the
 viewer builds from its controls (see buildBinKey() in docs/tool_comparison_viewer.html). Each value is the
 tools sorted by descending percent (tie-broken by tool name for determinism). "exact" is the number of green
-alleles (as defined above):
+alleles (as defined above), "pct" is the percent of alleles that are green, and "pct_exact" is the percent with exactly
+the true repeat count:
 
-    {"<bin key>": [{"tool": "TRGTv5", "pct": 96.2, "exact": 12345, "total": 12834}, ...], ...}
+    {"<bin key>": [{"tool": "TRGTv5", "pct": 96.2, "exact": 12345, "total": 12834, "pct_exact": 93.1}, ...], ...}
 
 NOTE: the front-end fetch()es these cross-origin from storage.googleapis.com, so the bucket needs a CORS
 policy that allows GET from the viewer's origin (the SVGs load via <img> and don't need it, but fetch() does).
@@ -68,6 +72,9 @@ MOTIF_BINS = [
 
 # Genotype subset == the plot script's genotype_subset loop; token is the filename segment.
 GENOTYPE_BINS = [("all_genotypes", "all"), ("HET", "HET"), ("HOM", "HOM")]
+# The only genotype bin of the tables in HOM_REF_LOCI_SUBDIR (== run_genotyping_tools.py HOM_REF_LOCI_SUBDIR).
+HOM_REF_GENOTYPE_BINS = [(P.HOM_REF_GENOTYPE, P.HOM_REF_GENOTYPE)]
+HOM_REF_LOCI_SUBDIR = "hom_ref_loci"
 
 
 def build_bin_key(motif_token, genotype_token, coverage_label, purity_name, chrom_class, hide_no_call):
@@ -86,7 +93,7 @@ def build_bin_key(motif_token, genotype_token, coverage_label, purity_name, chro
     return key
 
 
-def compute_tool_accuracy(tsv_path, tool, coverage_label):
+def compute_tool_accuracy(tsv_path, tool, coverage_label, genotype_bins=GENOTYPE_BINS):
     """Recomputes one tool's accuracy (% of green alleles, see the module docstring) over every viewer bin combination.
 
     Replicates the filter/skip chain in plot_tool_accuracy_by_allele_size.py for the way the pipeline invokes
@@ -97,9 +104,10 @@ def compute_tool_accuracy(tsv_path, tool, coverage_label):
         tsv_path (str): local path to a *.with_{tool}_vs_Truth_columns.alleles.tsv.gz table.
         tool (str): the tool name (also the suffix of its per-allele columns).
         coverage_label (str): coverage token (e.g. "30x", "24G"), used as the Coverage value and bin key.
+        genotype_bins (list): the (filename token, genotype subset) pairs to score.
 
     Returns:
-        dict: {bin_key: {"exact": int, "total": int, "pct": float}}
+        dict: {bin_key: {"exact": int, "total": int, "pct": float, "pct_exact": float}}
     """
     df = P.select_scored_alleles(pd.read_table(tsv_path))
     if "Coverage" not in df.columns:
@@ -114,12 +122,19 @@ def compute_tool_accuracy(tsv_path, tool, coverage_label):
         result.update(score_bins(
             df_purity, tool, coverage_label,
             is_no_call=lambda d: d[bin_column] == P.NO_CALL_LABEL,
-            is_exact=lambda d: d[bin_column] == P.NO_DIFFERENCE_LABEL,
-            purity_name=purity_name, chrom_class=chrom_class))
+            is_exact=lambda d: d[bin_column].isin([P.NO_DIFFERENCE_LABEL, P.WITHIN_TOLERANCE_LABEL]),
+            is_exact_repeat_count=lambda d: d[bin_column] == P.NO_DIFFERENCE_LABEL,
+            purity_name=purity_name, chrom_class=chrom_class, genotype_bins=genotype_bins))
     return result
 
 
-def score_bins(df, tool, coverage_label, is_no_call, is_exact, purity_name="all", chrom_class="all"):
+def compute_tool_accuracy_at_hom_ref_loci(tsv_path, tool, coverage_label):
+    """Same as compute_tool_accuracy, for a table from a run_genotyping_tools.py --hom-ref-loci run."""
+    return compute_tool_accuracy(tsv_path, tool, coverage_label, genotype_bins=HOM_REF_GENOTYPE_BINS)
+
+
+def score_bins(df, tool, coverage_label, is_no_call, is_exact, is_exact_repeat_count=None, purity_name="all",
+               chrom_class="all", genotype_bins=GENOTYPE_BINS):
     """Scores one tool over every motif-size x genotype bin of df, with and without its no-call alleles.
 
     Shared by this script and generate_seq_tool_ranking_json.py, which differ only in what counts as a no-call and as
@@ -132,26 +147,30 @@ def score_bins(df, tool, coverage_label, is_no_call, is_exact, purity_name="all"
         coverage_label (str): coverage token used in the bin key.
         is_no_call (function): df -> boolean Series of the alleles dropped by the Hide "No Call" loci variant.
         is_exact (function): df -> boolean Series of the alleles counted as right.
+        is_exact_repeat_count (function): if given, df -> boolean Series of the alleles to also report as "pct_exact".
         purity_name (str): purity bin name used in the bin key ("all" for the unstratified bin).
         chrom_class (str): chromosome class used in the bin key ("all" for the unstratified class).
+        genotype_bins (list): the (filename token, genotype subset) pairs to score.
 
     Returns:
-        dict: {bin_key: {"exact": int, "total": int, "pct": float}}
+        dict: {bin_key: {"exact": int, "total": int, "pct": float}}, plus "pct_exact" if is_exact_repeat_count is given
     """
     result = {}
     for motif_token, min_motif, max_motif in MOTIF_BINS:
         if tool == "HipSTR" and P.hipstr_skips_motif_bin(min_motif, max_motif):
             continue
         df_motif = P.select_motif_sizes(df, min_motif, max_motif)
-        for genotype_token, genotype in GENOTYPE_BINS:
+        for genotype_token, genotype in genotype_bins:
             df_geno = P.select_genotype_subset(df_motif, genotype)
             for hide_no_call in (False, True):
                 df_plot = df_geno[~is_no_call(df_geno)] if hide_no_call else df_geno
                 if len(df_plot) < 10:
                     continue
                 exact = int(is_exact(df_plot).sum())
-                result[build_bin_key(motif_token, genotype_token, coverage_label, purity_name, chrom_class, hide_no_call)] = {
-                    "exact": exact, "total": len(df_plot), "pct": round(100.0 * exact / len(df_plot), 1)}
+                stats = {"exact": exact, "total": len(df_plot), "pct": round(100.0 * exact / len(df_plot), 1)}
+                if is_exact_repeat_count is not None:
+                    stats["pct_exact"] = round(100.0 * int(is_exact_repeat_count(df_plot).sum()) / len(df_plot), 1)
+                result[build_bin_key(motif_token, genotype_token, coverage_label, purity_name, chrom_class, hide_no_call)] = stats
     return result
 
 
@@ -174,7 +193,7 @@ def basename(uri):
     return uri.rstrip("/").split("/")[-1]
 
 
-def generate_for_sample_data_type(sample, dtype_uri, tmp_dir, dry_run, compute_fn, json_name, tools=None):
+def generate_for_sample_data_type(sample, dtype_uri, tmp_dir, dry_run, compute_fn_by_subdir, json_name, tools=None):
     """Builds and uploads json_name for one (sample, data type) by scanning every tool/coverage under it.
 
     Args:
@@ -182,11 +201,13 @@ def generate_for_sample_data_type(sample, dtype_uri, tmp_dir, dry_run, compute_f
         dtype_uri (str): gs:// directory of the sample's sequencing data type.
         tmp_dir (str): local directory for downloaded tables and the json before upload.
         dry_run (bool): compute and report sizes but don't upload.
-        compute_fn (function): (alleles tsv path, tool, coverage label) -> {bin_key: {exact, total, pct}}.
+        compute_fn_by_subdir (dict): maps a subdirectory of the coverage directories ("" for the coverage directory
+            itself) to the function that scores its alleles table:
+            (alleles tsv path, tool, coverage label) -> {bin_key: {exact, total, pct, ...}}.
         json_name (str): output filename, written next to the tool directories.
         tools (collection): if given, only these tools are scored.
 
-    A coverage without an alleles table is skipped, but a failed download or scoring raises, so that json_name is
+    A directory without an alleles table is skipped, but a failed download or scoring raises, so that json_name is
     never replaced by one that silently lacks a tool.
     """
     dtype = basename(dtype_uri)
@@ -197,27 +218,30 @@ def generate_for_sample_data_type(sample, dtype_uri, tmp_dir, dry_run, compute_f
             continue
         for cov_uri in [u for u in gcs_ls(tool_uri) if u.rstrip("/").endswith("_coverage")]:
             coverage_label = basename(cov_uri)[:-len("_coverage")]
-            alleles_uris = [u for u in gcs_ls(cov_uri) if u.endswith(f".with_{tool}_vs_Truth_columns.alleles.tsv.gz")]
-            if not alleles_uris:
-                print(f"  {sample}/{dtype}/{tool}/{coverage_label}: no alleles tsv; skipping")
-                continue
-            local_tsv = os.path.join(tmp_dir, f"{sample}.{dtype}.{tool}.{coverage_label}.alleles.tsv.gz")
-            try:
-                subprocess.run(["gcloud", "storage", "cp", alleles_uris[0], local_tsv], check=True, capture_output=True, text=True)
-                per_bin = compute_fn(local_tsv, tool, coverage_label)
-            finally:
-                if os.path.exists(local_tsv):
-                    os.remove(local_tsv)
-            for key, stats in per_bin.items():
-                rankings.setdefault(key, {})[tool] = stats
-            print(f"  {sample}/{dtype}/{tool}/{coverage_label}: {len(per_bin):,d} bins")
+            for subdir, compute_fn in compute_fn_by_subdir.items():
+                label = os.path.join(sample, dtype, tool, coverage_label, subdir).rstrip("/")
+                alleles_uris = [u for u in gcs_ls(os.path.join(cov_uri, subdir))
+                                if u.endswith(f".with_{tool}_vs_Truth_columns.alleles.tsv.gz")]
+                if not alleles_uris:
+                    print(f"  {label}: no alleles tsv; skipping")
+                    continue
+                local_tsv = os.path.join(tmp_dir, f"{sample}.{dtype}.{tool}.{coverage_label}.alleles.tsv.gz")
+                try:
+                    subprocess.run(["gcloud", "storage", "cp", alleles_uris[0], local_tsv], check=True, capture_output=True, text=True)
+                    per_bin = compute_fn(local_tsv, tool, coverage_label)
+                finally:
+                    if os.path.exists(local_tsv):
+                        os.remove(local_tsv)
+                for key, stats in per_bin.items():
+                    rankings.setdefault(key, {})[tool] = stats
+                print(f"  {label}: {len(per_bin):,d} bins")
 
     if not rankings:
         print(f"{sample}/{dtype}: no data; not writing {json_name}")
         return
 
     output = {
-        key: [{"tool": t, "pct": s["pct"], "exact": s["exact"], "total": s["total"]}
+        key: [{"tool": t, **s}
               for t, s in sorted(tool_stats.items(), key=lambda kv: (-kv[1]["pct"], kv[0]))]
         for key, tool_stats in rankings.items()
     }
@@ -236,12 +260,12 @@ def generate_for_sample_data_type(sample, dtype_uri, tmp_dir, dry_run, compute_f
     os.remove(local_json)
 
 
-def generate_rankings(description, compute_fn, json_name, tools=None):
+def generate_rankings(description, compute_fn_by_subdir, json_name, tools=None):
     """Parses the command line and writes json_name for each requested (sample, data type).
 
     Args:
         description (str): the command-line help text.
-        compute_fn (function): see generate_for_sample_data_type.
+        compute_fn_by_subdir (dict): see generate_for_sample_data_type.
         json_name (str): output filename, e.g. "rankings.json".
         tools (collection): if given, only these tools are scored.
     """
@@ -261,8 +285,9 @@ def generate_rankings(description, compute_fn, json_name, tools=None):
             for dtype_uri in [u for u in gcs_ls(f"{root}/{sample}") if u.endswith("/")]:
                 if args.data_type and basename(dtype_uri) not in args.data_type:
                     continue
-                generate_for_sample_data_type(sample, dtype_uri, tmp_dir, args.dry_run, compute_fn, json_name, tools)
+                generate_for_sample_data_type(sample, dtype_uri, tmp_dir, args.dry_run, compute_fn_by_subdir, json_name, tools)
 
 
 if __name__ == "__main__":
-    generate_rankings(__doc__, compute_tool_accuracy, "rankings.json")
+    generate_rankings(__doc__, {"": compute_tool_accuracy, HOM_REF_LOCI_SUBDIR: compute_tool_accuracy_at_hom_ref_loci},
+                      "rankings.json")

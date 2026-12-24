@@ -123,8 +123,12 @@
                 <span id="chrom-radios"></span>
             </li>
             <li id="ranking-li" style="list-style:none; margin-left:-22px; margin-top:25px">
-                <span class="facet-label"><span style="color:#15499e">Accuracy Summary</span> (<span style="color:#80BF75">% green</span>):</span>
+                <span class="facet-label"><span style="color:#15499e">Accuracy Summary</span> (<span id="ranking-metric-label" style="color:#80BF75"></span>):</span>
                 <span id="ranking-row" style="vertical-align:middle; padding-left:10px"></span>
+            </li>
+            <li style="list-style:none; margin-left:-22px">
+                <span class="facet-label">Count as right:</span>
+                <span id="ranking-metric-radios"></span>
             </li>
             <li style="list-style:none; margin:32px 0 0 -22px; line-height:2.4">
                 <span class="facet-label"><span style="color:#15499e">Tool Accuracy Plot</span>:</span>
@@ -139,14 +143,17 @@
 
     <!-- Legend, shown in a Semantic popup anchored to the (?) icon above the plot's top-right corner. -->
     <div class="ui popup" id="legend-popup" style="max-width:620px;">
-        <b>x-axis:</b> true allele size — positive = expansion, negative = contraction.<br/>
+        <b>x-axis:</b> true allele size — positive = expansion, negative = contraction. For homozygous reference loci: number of repeats in the reference.<br/>
         <b>Gray</b>: tool produced no genotype.<br/>
         <b>Red</b>: called hom-ref (missed the variant).<br/>
         <b>Brown</b>: called het-ref.<br/>
         <b>Teal</b>: called the wrong direction.<br/>
         <b>Blue</b>: underestimated.<br/>
-        <b>Green</b> (the percent in the title and the ranking row): within ±1 repeat of the truth (±2 to ±4 repeats for alleles over 120 repeats), except that a reference call paired with a non-reference true allele is shown as red/brown instead.<br/>
+        <b>Dark green</b>: exactly the true number of repeats.<br/>
+        <b>Light green</b>: not exact, but within ±1 repeat of the truth (±2 to ±4 repeats for alleles over 120 repeats).<br/>
+        A reference call paired with a non-reference true allele is shown as red/brown instead of green, even when it's 1 repeat off.<br/>
         <b>Orange</b>: overestimated.<br/>
+        <b>Homozygous reference</b>: loci where the sample matches the reference, so any other call is false. They're a random sample of 200,000 loci that are at least 50bp from any repeat that varies in the sample, genotyped only by the long-read tools, and aren't part of the other genotype options.<br/>
         <b>Purity</b> = per-allele repeat purity (fraction of the truth allele's bases inside a perfect repeat of the motif; column <code>RepeatPurity</code>).
     </div>
 
@@ -325,6 +332,8 @@ const SAMPLES = [
         illumina_rnaseq: [{tok:"24G",label:"24G"}],
         pacbio:          [{tok:"37x",label:"37x"},{tok:"30x",label:"30x"},{tok:"20x",label:"20x"},{tok:"8x",label:"8x"}],
         ONT:             [{tok:"26x",label:"26x"},{tok:"20x",label:"20x"},{tok:"8x",label:"8x"}],
+        pacbio_sprq:     [{tok:"37x",label:"37x"}],
+        pacbio_sprq_nx:  [{tok:"46x",label:"46x"}],
         pacbio_isoseq:   [{tok:"9G",label:"9G"}],
       },
     },
@@ -369,6 +378,8 @@ const DATA_TYPES = {
     element:         { label: "Element",         tools: ["EHv5-bw2-optimized", "HipSTR", "EnsembleTR-EH+HipSTR"] },
     illumina_rnaseq: { label: "Illumina RNA-seq",tools: ["EHv5-bw2-optimized", "HipSTR"] },
     pacbio:          { label: "PacBio HiFi",     tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    pacbio_sprq:     { label: "PacBio (SPRQ)",    tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
+    pacbio_sprq_nx:  { label: "PacBio (SPRQ-Nx)", tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
     ONT:             { label: "ONT",             tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "vamos", "ATaRVa"] },
     pacbio_isoseq:   { label: "PacBio Iso-Seq",  tools: ["TRGTv6", "TRGTv5", "inquiSTR", "LongTR", "ATaRVa"] },
 };
@@ -377,7 +388,7 @@ const DATA_TYPES = {
 // dataTypesFor() walks this order and keeps only the ones the individual has.
 const DATATYPE_GROUPS = [
     ["Short read", ["illumina", "element", "illumina_exome", "illumina_rnaseq"]],
-    ["Long read",  ["pacbio", "ONT", "pacbio_isoseq"]],
+    ["Long read",  ["pacbio", "pacbio_sprq", "pacbio_sprq_nx", "ONT", "pacbio_isoseq"]],
 ];
 
 // Motif-size bins == run_genotyping_tools.py MOTIF_SIZE_BINS, plus the "2-50bp" bin.
@@ -403,6 +414,17 @@ const GENOTYPES = [
     { label:"all",          token:"all_genotypes" },
     { label:"heterozygous", token:"HET" },
     { label:"homozygous",   token:"HOM" },
+];
+
+// Loci where the sample matches the reference, from the run_genotyping_tools.py --hom-ref-loci runs. Only the accuracy
+// section has this option. Its plots are in a subdirectory (== run_genotyping_tools.py HOM_REF_LOCI_SUBDIR).
+const HOM_REF_GENOTYPE = { label:'homozygous reference <span class="muted">(long reads only)</span>', token:"HOMREF" };
+const HOM_REF_SUBDIR = "hom_ref_loci";
+
+// Which alleles the Accuracy Summary counts as right. token is the percent's field in rankings.json.
+const RANKING_METRICS = [
+    { label:"within ±1 repeat",   token:"pct",       description:"% green" },
+    { label:"exact repeat count", token:"pct_exact", description:"% dark green" },
 ];
 
 // Purity bins == plot_tool_accuracy_by_allele_size.py PURITY_BINS.
@@ -436,7 +458,8 @@ function buildImageUrl() {
     const tool   = $('input[name="tool"]:checked').val();
     const cov    = $('input[name="coverage"]:checked').val();   // exact token, e.g. "26x" / "24G"
     const name = "tool_accuracy_by_true_allele_size." + buildBinKey() + "." + tool + ".svg";
-    return `${BASE_URL}/${currentSample()}/${dtype}/${tool}/${cov}_coverage/${name}`;
+    const subdir = $('input[name="genotype"]:checked').val() === HOM_REF_GENOTYPE.token ? HOM_REF_SUBDIR + "/" : "";
+    return `${BASE_URL}/${currentSample()}/${dtype}/${tool}/${cov}_coverage/${subdir}${name}`;
 }
 
 // The bin portion of the filename (everything between the "tool_accuracy_by_true_allele_size." prefix and the
@@ -503,14 +526,15 @@ function renderCoverageRadios(name, covs) {
 }
 
 // Per-bin ranking row (tool name bold, percent green), shared by the accuracy and sequence accuracy sections. Keeps
-// only the given tools (drops any stale/extra bucket dirs) in the JSON's descending-percent order; ties (same
-// 1-decimal %) are joined by " and ", others by " > ".
-function renderRankingRowInto(selector, tools, perBin) {
-    const entries = (perBin || []).filter(e => tools.includes(e.tool));
+// only the given tools (drops any stale/extra bucket dirs) that have the given percent field, in descending-percent
+// order; ties (same 1-decimal %) are joined by " and ", others by " > ".
+function renderRankingRowInto(selector, tools, perBin, pctField = "pct") {
+    const entries = (perBin || []).filter(e => tools.includes(e.tool) && pctField in e)
+        .sort((a, b) => b[pctField] - a[pctField]);   // stable, so ties keep the JSON's order
     if (!entries.length) { $(selector).html('<span class="muted">no data for this bin yet</span>'); return; }
     let html = "", prev = null;
     entries.forEach((e, i) => {
-        const pct = e.pct.toFixed(1);
+        const pct = e[pctField].toFixed(1);
         html += (i === 0 ? "" : (pct === prev ? "&nbsp;&nbsp;and&nbsp;&nbsp;" : "&nbsp;&nbsp;&nbsp;&gt;&nbsp;&nbsp;&nbsp;")) + `${boldTool(e.tool)}: <span class="rank-pct">${pct}%</span>`;
         prev = pct;
     });
@@ -535,9 +559,10 @@ function renderTools() {
 function renderCoverages() { renderCoverageRadios("coverage", currentSampleObj().coverages[currentDataType()]); }
 function renderStatic() {
     $('#motif-radios').html(MOTIFS.map((m,i)=>radio("motif",m.token,m.label,i===0)).join(''));      // default 2-50bp (index 0)
-    $('#genotype-radios').html(GENOTYPES.map((g,i)=>radio("genotype",g.token,g.label,i===0)).join(''));
+    $('#genotype-radios').html([...GENOTYPES, HOM_REF_GENOTYPE].map((g,i)=>radio("genotype",g.token,g.label,i===0)).join(''));
     $('#purity-radios').html(PURITIES.map((p,i)=>radio("purity",p.token||"",p.label,i===0)).join(''));
     $('#chrom-radios').html(CHROM_CLASSES.map((c,i)=>radio("chrom",c.token||"",c.label,i===0)).join(''));
+    $('#ranking-metric-radios').html(RANKING_METRICS.map((m,i)=>radio("ranking-metric",m.token,m.label,i===0)).join(''));
 }
 
 function refreshImage() {
@@ -554,19 +579,21 @@ function refreshImage() {
 // bin key to the tools sorted by descending percent of green alleles. Re-fetched (no-cache) whenever the
 // (individual, technology, bin) key changes; a tool-only change reuses the row since tool isn't part of the key.
 
-function renderRankingRow(perBin) { renderRankingRowInto('#ranking-row', DATA_TYPES[currentDataType()].tools, perBin); }
+function currentRankingMetric() { return $('input[name="ranking-metric"]:checked').val(); }
+function renderRankingRow(perBin) { renderRankingRowInto('#ranking-row', DATA_TYPES[currentDataType()].tools, perBin, currentRankingMetric()); }
 
 let lastRankingKey = null;
 function refreshRanking() {
     // Capture the control state at request time so a slow response can't overwrite the ranking for a newer
-    // selection. The ranking row depends only on (sample, data type, bin key) -- NOT on the selected tool, which
+    // selection. The ranking row depends only on (sample, data type, bin key, metric) -- NOT on the selected tool, which
     // is not part of buildBinKey() and only affects the plot image. Skip the re-fetch when that key is unchanged
     // (e.g. a tool-radio change) so cycling tools doesn't refetch rankings.json or flash "loading…". Any genuine
     // change to the key still re-fetches with no-cache, so a regenerated rankings.json shows immediately.
     const reqSample = currentSample(), reqDataType = currentDataType(), reqBinKey = buildBinKey();
-    const reqKey = `${reqSample}|${reqDataType}|${reqBinKey}`;
+    const reqKey = `${reqSample}|${reqDataType}|${reqBinKey}|${currentRankingMetric()}`;
     if (reqKey === lastRankingKey) return;
     lastRankingKey = reqKey;
+    $('#ranking-metric-label').text(RANKING_METRICS.find(m => m.token === currentRankingMetric()).description);
     const stillCurrent = () => reqSample === currentSample() && reqDataType === currentDataType() && reqBinKey === buildBinKey();
     $('#ranking-row').html('<span class="muted">loading…</span>');
     // 'no-cache' forces a revalidation (If-None-Match) on every load so a regenerated rankings.json is picked
@@ -585,10 +612,11 @@ function onSampleChange() { renderDataTypes(); onDataTypeChange(); }
 
 // ----------------------------------------------------------------------------
 // Shareable URL state. The whole page state lives in location.hash as concise params, e.g.
-//   #?s=HG002&st=pacbio&t=TRGTv5&c=37x&m=2to6bp&g=all&p=0.65_to_0.75&ch=chrX&nc=1
+//   #?s=HG002&st=pacbio&t=TRGTv5&c=37x&m=2to6bp&g=all&p=0.65_to_0.75&ch=chrX&nc=1&x=1
 // Motif/genotype drop their constant "_motifs"/"all_genotypes" verbosity (m=all, g=HET); "all"
-// purity/chrom (empty radio value) and an unchecked "Hide No Call" box are omitted entirely, so
-// links stay short. writeHash() runs on every refreshImage(); restoreFromHash runs once at load.
+// purity/chrom (empty radio value), an unchecked "Hide No Call" box and the default "within ±1 repeat"
+// summary (x=1 is "exact repeat count") are omitted entirely, so links stay short. writeHash() runs on every
+// refreshImage(); restoreFromHash runs once at load.
 // ----------------------------------------------------------------------------
 function readHash() {
     return Object.fromEntries(new URLSearchParams(location.hash.replace(/^#\??/, "")));
@@ -608,6 +636,7 @@ function writeHash() {
     if (purity) p.set("p", purity);
     if (chrom)  p.set("ch", chrom);
     if ($('#exclude-tool-no-call-loci').is(':checked')) p.set("nc", "1");
+    if (currentRankingMetric() === "pct_exact") p.set("x", "1");
     // Sequence-accuracy section state, under seq*-prefixed keys so an older link (which has none of them) still
     // restores the accuracy section exactly as before. Each key is written only once its radios exist, so the
     // first writeHash() during init can't emit "undefined".
@@ -775,7 +804,7 @@ const RES_TOOL_PALETTE = ["#4E79A7","#F28E2B","#59A14F","#E15759","#B07AA1","#76
 // the EnsembleTR consensus tools aren't benchmarked here.
 const RES_EXCLUDED_TOOLS = new Set(["EnsembleTR-EH+HipSTR", "EnsembleTR-EH+HipSTR+GangSTR"]);
 // Sequencing data types omitted from the resource section only (accuracy section unchanged): not benchmarked here.
-const RES_EXCLUDED_DATA_TYPES = new Set(["element", "illumina_rnaseq", "pacbio_isoseq"]);
+const RES_EXCLUDED_DATA_TYPES = new Set(["element", "illumina_rnaseq", "pacbio_sprq", "pacbio_sprq_nx", "pacbio_isoseq"]);
 
 function resSample()    { return $('input[name="res-sample"]:checked').val(); }
 function resSampleObj() { return SAMPLES.find(s=>s.id===resSample()); }
@@ -986,6 +1015,7 @@ $(function() {
     if (init.g) setRadio('genotype', init.g === "all" ? "all_genotypes" : init.g);      // g=all -> all_genotypes
     setRadio('purity', init.p || "");                        // empty value == the "all" radio
     setRadio('chrom',  init.ch || "");
+    setRadio('ranking-metric', init.x === "1" ? "pct_exact" : "pct");
     $('#exclude-tool-no-call-loci').closest('.ui.checkbox')
         .checkbox(init.nc === "1" ? 'set checked' : 'set unchecked');
 
@@ -1015,7 +1045,7 @@ $(function() {
     // else just refreshes the image. Individual change rebuilds technology/tool/coverage.
     $(document).on('change', 'input[name="sample"]', onSampleChange);
     $(document).on('change', 'input[name="datatype"]', onDataTypeChange);
-    $(document).on('change', 'input[name="tool"],input[name="coverage"],input[name="motif"],input[name="genotype"],input[name="purity"],input[name="chrom"],#exclude-tool-no-call-loci', refreshImage);
+    $(document).on('change', 'input[name="tool"],input[name="coverage"],input[name="motif"],input[name="genotype"],input[name="purity"],input[name="chrom"],input[name="ranking-metric"],#exclude-tool-no-call-loci', refreshImage);
 
     // Sequence-accuracy-section handlers, mirroring the accuracy section's.
     $(document).on('change', 'input[name="seq-sample"]', onSeqSampleChange);

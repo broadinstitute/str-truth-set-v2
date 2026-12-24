@@ -65,4 +65,4 @@ def compute_tool_accuracy(tsv_path, tool, coverage_label):
 
 
 if __name__ == "__main__":
-    R.generate_rankings(__doc__, compute_tool_accuracy, "seq_rankings.json", tools=SEQUENCE_ACCURACY_TOOLS)
+    R.generate_rankings(__doc__, {"": compute_tool_accuracy}, "seq_rankings.json", tools=SEQUENCE_ACCURACY_TOOLS)

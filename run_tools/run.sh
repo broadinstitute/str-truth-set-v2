@@ -1,5 +1,56 @@
 set -ex
 
+# Exact and within ±1 repeat accuracy, PacBio Revio SPRQ and SPRQ-Nx data, and false calls at hom-ref loci. These need
+# FILTER_VCFS_DOCKER_IMAGE and RUN_TOOLS_DOCKER_IMAGE rebuilt with the matching scoring, plotting and catalog scripts.
+# LongTR is listed separately because it has only been run on the HG002 PacBio HiFi data, not on ONT, Iso-Seq or
+# CHM1_CHM13.
+LONG_READ_TOOLS="--tool TRGTv6 --tool TRGTv5 --tool inquiSTR --tool vamos --tool ATaRVa"
+SHORT_READ_TOOLS="--tool EHv5-bw2-optimized --tool IlluminaEHv5 --tool GangSTR --tool HipSTR --tool EnsembleTR-EH+HipSTR --tool EnsembleTR-EH+HipSTR+GangSTR"
+
+# 1. Copy the two public HG002 Revio BAMs, then add them (with their measured depth) to the sample table. The viewer's
+#    pacbio_sprq and pacbio_sprq_nx coverages must equal the rounded depths.
+python3 ../align_pacbio/copy_hg002_revio_bams.py
+python3 generate_sample_read_data_table.py
+
+# 2. Accuracy on the two new BAMs, on the existing catalogs (12 tool runs).
+python3 run_genotyping_tools.py $LONG_READ_TOOLS --tool LongTR \
+  --data-type pacbio_sprq --data-type pacbio_sprq_nx \
+  --sample-id HG002 \
+  --truth-set-catalog-name combined_43_catalog \
+  --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step
+
+# 3. False calls at 200,000 hom-ref loci (54 + 6 tool runs). TRGTv6 needs the reheadered ONT 26x BAM (see below).
+python3 run_genotyping_tools.py $LONG_READ_TOOLS \
+  --data-type pacbio --data-type pacbio_sprq --data-type pacbio_sprq_nx --data-type ONT --data-type pacbio_isoseq \
+  --sample-id HG002 --sample-id CHM1_CHM13 \
+  --truth-set-catalog-name combined_43_catalog \
+  --hom-ref-loci 200000
+python3 run_genotyping_tools.py --tool LongTR \
+  --data-type pacbio --data-type pacbio_sprq --data-type pacbio_sprq_nx \
+  --sample-id HG002 \
+  --truth-set-catalog-name combined_43_catalog \
+  --hom-ref-loci 200000
+
+# 4. Redraw the 88 existing accuracy plot sets (44 + 4 + 39 + 1), which now show exact and within ±1 repeat in different
+#    greens. Steps 1 and 2 are the genotyping and combine steps.
+REPLOT_ARGS="--truth-set-catalog-name combined_43_catalog --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step --skip-step1 --skip-step2 --skip-extract-allele-sequences-step \
+  --skip-add-columns-step --force-plot-accuracy-step"
+python3 run_genotyping_tools.py $LONG_READ_TOOLS $REPLOT_ARGS \
+  --data-type pacbio --data-type ONT --data-type pacbio_isoseq --sample-id HG002 --sample-id CHM1_CHM13
+python3 run_genotyping_tools.py --tool LongTR $REPLOT_ARGS \
+  --data-type pacbio --sample-id HG002
+python3 run_genotyping_tools.py $SHORT_READ_TOOLS $REPLOT_ARGS \
+  --data-type illumina --data-type illumina_exome --data-type element --sample-id HG002 --sample-id CHM1_CHM13 \
+  --skip-prefilter-illumina-eh-catalog-step
+python3 run_genotyping_tools.py --tool EHv5-bw2-optimized $REPLOT_ARGS \
+  --data-type illumina_rnaseq --sample-id HG002
+
+# 5. Accuracy summaries
+python3 generate_tool_ranking_json.py --sample HG002 --sample CHM1_CHM13
+python3 generate_seq_tool_ranking_json.py --sample HG002 --data-type pacbio_sprq --data-type pacbio_sprq_nx
+
 # ExpansionHunter v7 (the Rust rewrite, bw2/ExpansionHunter cc07c93) replaced the C++ build as EHv5-bw2-optimized
 # (same tool key, labeled "bw2/EHv7 (optimized-streaming)"). Its image is built by
 # str-truth-set/tool_comparison/hail_batch_pipelines/docker/expansion_hunter_v7. Accuracy, on every short-read combo

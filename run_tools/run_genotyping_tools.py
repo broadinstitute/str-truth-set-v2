@@ -87,8 +87,12 @@ SHORT_READ_DATA_TYPES = {
     "illumina_rnaseq",
 }
 
+# "pacbio" is Sequel II HiFi data. The Revio datasets are separate data types, since their coverage would otherwise
+# collide with it in the output paths.
 LONG_READ_DATA_TYPES = {
     "pacbio",
+    "pacbio_sprq",
+    "pacbio_sprq_nx",
     "ONT",
     "pacbio_isoseq",
 }
@@ -103,12 +107,12 @@ RNASEQ_DATA_TYPES = {
 REFERENCE_FASTA_PATH = "gs://str-truth-set/hg38/ref/hg38.fa"
 REFERENCE_FASTA_FAI_PATH = "gs://str-truth-set/hg38/ref/hg38.fa.fai"
 
-FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:da665c4305c5e109891671fac27ab7e3204172fbb46c044959cd2eafe0b12df1"
+FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:fc725e69abeca1c7e2cb3460a5c9385784e585bb3fd9287cb5a71263f0af598b"
 
-# Image for run_tools scripts run as Hail Batch steps (built by .github/workflows/build_run_tools_image.yml from
-# run_tools/docker/Dockerfile). Used by the per-sample build-catalogs step, which runs
-# convert_truth_set_to_variant_catalogs.py baked into the image.
-RUN_TOOLS_DOCKER_IMAGE = "weisburd/run-tools@sha256:311ee8747a37235ab13da3024733b44006a80bd99806422766a8dcd07e5dcc10"
+# Image for run_tools scripts run as Hail Batch steps (built on Cloud Build from run_tools/docker/Dockerfile;
+# .github/workflows/build_run_tools_image.yml builds the same image for Docker Hub). Used by the per-sample
+# build-catalogs step, which runs convert_truth_set_to_variant_catalogs.py baked into the image.
+RUN_TOOLS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/run-tools@sha256:c67a715dfc4c0ab7628f8c12c9cd27f2dad16a77655aff5a157c2c2fe4205d44"
 
 # Step time limits (step_pipeline refuses to submit a step without one) are set to about 3x the slowest successful
 # job of that step in the run_genotyping_tools batches since June 2026. This table holds each tool's
@@ -130,6 +134,10 @@ TOOL_TIMEOUT_SECONDS = {
 }
 
 DEFAULT_OUTPUT_DIR = "gs://str-truth-set-v2/tool_results"
+
+# --hom-ref-loci results go in this subdirectory of each {coverage}_coverage/ output dir, which
+# generate_tool_ranking_json.py and docs/tool_comparison_viewer.html also read them from.
+HOM_REF_LOCI_SUBDIR = "hom_ref_loci"
 
 # --benchmark-resources mode (see run_resource_benchmark): benchmark one tool's runtime/memory/cost vs. catalog
 # size, by subsampling the TRExplorer catalog (trexplorer.broadinstitute.org) to the N most-polymorphic loci.
@@ -287,6 +295,11 @@ def main():
                              "results against a newer truth set, together with --skip-build-variant-catalogs-step and "
                              "skipping the genotyping steps. Not used with --custom-catalog-path, whose runs are scored "
                              "against a truth set genotyped on that same catalog.")
+    parser.add_argument("--hom-ref-loci", type=int, metavar="N",
+                        help="Measure false calls: instead of the variant loci, genotype and score a random sample of N "
+                             "loci where the sample matches the reference according to the truth set. The catalogs are "
+                             "written to {filter-vcf-dir}/[{batch}/]{sample_id}/hom_ref_loci_{N}/ and the results to a "
+                             f"{HOM_REF_LOCI_SUBDIR}/ subdirectory of the usual output dirs.")
     parser.add_argument("--custom-catalog-path", help="If specified, use this catalog instead of the filter_vcf catalogs")
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--output-subdir", help="If specified, append this extra subdirectory after the "
@@ -349,6 +362,10 @@ def main():
     # can't provide
     if args.custom_catalog_path and ENSEMBLETR_TOOLS & set(args.tool):
         parser.error("--custom-catalog-path can't be used with the EnsembleTR tools")
+    if args.hom_ref_loci:
+        if args.custom_catalog_path:
+            parser.error("--hom-ref-loci can't be used with --custom-catalog-path")
+        args.output_subdir = os.path.join(args.output_subdir or "", HOM_REF_LOCI_SUBDIR)
 
     # Precache only the output subtrees actually selected, not the whole bucket. A single
     # precache of "{output_dir}/**/*.*" forces gcloud to list ALL ~90k objects (the ~1200 svgs per combo
@@ -424,11 +441,15 @@ def main():
             catalog_paths_by_tool = None
             if not args.custom_catalog_path:
                 if row.sample_id not in variant_catalog_steps:
+                    catalogs_dir = get_filter_vcf_sample_dir(args.filter_vcf_dir, row.sample_id, dipcall_batch_by_sample_id)
+                    if args.hom_ref_loci:
+                        catalogs_dir = os.path.join(catalogs_dir, f"hom_ref_loci_{args.hom_ref_loci}")
                     variant_catalog_steps[row.sample_id] = create_variant_catalogs_step(
                         bp,
                         sample_id=row.sample_id,
                         genotypes_tsv_path=get_truth_set_genotypes_tsv_path(args, row.sample_id, dipcall_batch_by_sample_id),
-                        output_dir=get_filter_vcf_sample_dir(args.filter_vcf_dir, row.sample_id, dipcall_batch_by_sample_id))
+                        output_dir=catalogs_dir,
+                        hom_ref_loci=args.hom_ref_loci)
                 build_catalogs_step, catalog_paths_by_tool = variant_catalog_steps[row.sample_id]
 
             # Resolve the catalog path(s) this tool reads. With --custom-catalog-path, hfs.ls it as before.
@@ -484,7 +505,7 @@ def main():
                             eh_catalog_path=source_eh_catalog_path,
                             reference_fasta=REFERENCE_FASTA_PATH,
                             reference_fasta_fai=REFERENCE_FASTA_FAI_PATH,
-                            output_dir=get_filter_vcf_sample_dir(args.filter_vcf_dir, row.sample_id, dipcall_batch_by_sample_id))
+                            output_dir=os.path.dirname(source_eh_catalog_path))
                         # the prefilter reads the build-catalogs step's EHv5 json, so it must wait for that step
                         if build_catalogs_step is not None:
                             prefilter_step[0].depends_on(build_catalogs_step)
@@ -576,8 +597,9 @@ def main():
             # from the VCF the genotyping step already wrote. EHv5-bw2-optimized has no such VCF (its ALT is symbolic), so it
             # extracts from the genotyping step's own JSON output instead (see eh_json_paths above). Neither path
             # re-genotypes anything -- both just re-read output the genotyping step already wrote.
+            # Not needed for --hom-ref-loci, which is only scored by repeat count.
             allele_sequences_step = allele_sequences_path = None
-            if tool in SEQUENCE_ACCURACY_TOOLS:
+            if tool in SEQUENCE_ACCURACY_TOOLS and not args.hom_ref_loci:
                 if tool == "EHv5-bw2-optimized":
                     allele_sequences_step, allele_sequences_path = create_extract_expansion_hunter_allele_sequences_step(
                         bp,
@@ -613,7 +635,9 @@ def main():
                 truth_set_genotypes_path=get_truth_set_genotypes_tsv_path(args, row.sample_id, dipcall_batch_by_sample_id),
                 tool_catalog_loci_bed_path=(
                     catalog_paths_by_tool["inquiSTR"]
-                    if args.restrict_truth_set_to_tool_catalog_loci and not args.custom_catalog_path else None),
+                    if (args.restrict_truth_set_to_tool_catalog_loci or args.hom_ref_loci)
+                    and not args.custom_catalog_path else None),
+                hom_ref_loci=bool(args.hom_ref_loci),
                 tool2="Truth",
                 allele_sequences_step=allele_sequences_step,
                 allele_sequences_path=allele_sequences_path,
@@ -628,7 +652,8 @@ def main():
                 coverage_label=coverage_label,
                 sequencing_data_type=row.sequencing_data_type,
                 sample_id=row.sample_id,
-                output_dir=output_dir)
+                output_dir=output_dir,
+                hom_ref_loci=bool(args.hom_ref_loci))
     bp.run()
 
 
@@ -636,8 +661,9 @@ def create_tool_steps(bp, tool, row, *, catalog_paths, output_dir, output_prefix
                       parse_reference_region_from_locus_id=True):
     """Adds the genotyping and combine steps for GangSTR, HipSTR, TRGTv5, TRGTv6, LongTR, inquiSTR, ATaRVa or vamos.
 
-    Shared by the accuracy runs (main) and --benchmark-resources. Each tool runs with its factory's default VM, and its
-    genotyping step gets its TOOL_TIMEOUT_SECONDS limit; the caller sets the returned combine step's.
+    Shared by the accuracy runs (main) and --benchmark-resources. Each tool runs with its factory's default VM (except
+    LongTR on the SPRQ and SPRQ-Nx data, which needs more memory), and its genotyping step gets its TOOL_TIMEOUT_SECONDS
+    limit; the caller sets the returned combine step's.
 
     Args:
         bp: the step_pipeline pipeline object.
@@ -675,9 +701,11 @@ def create_tool_steps(bp, tool, row, *, catalog_paths, output_dir, output_prefix
     if tool == "LongTR":
         # ONT base qualities sit below LongTR's default --min-mean-qual 30, so without a lower threshold every ONT read
         # is filtered out and LongTR emits an empty VCF.
+        # On the SPRQ and SPRQ-Nx data, LongTR runs out of memory on the default 1-core, 3.75Gb machine.
+        machine_args = dict(cpu=2, memory="highmem") if row.sequencing_data_type in ("pacbio_sprq", "pacbio_sprq_nx") else {}
         return create_longtr_steps(
             bp, male_or_female=row.male_or_female, regions_bed_paths=catalog_paths,
-            min_mean_qual=10 if row.sequencing_data_type == "ONT" else None, **common_args)
+            min_mean_qual=10 if row.sequencing_data_type == "ONT" else None, **machine_args, **common_args)
     if tool == "inquiSTR":
         return create_inquistr_steps(
             bp, male_or_female=row.male_or_female, inquistr_catalog_bed_paths=catalog_paths, **common_args)
@@ -1208,7 +1236,7 @@ def _read_existing_resource_metrics(gcs_path):
         return json.loads(f.read())
 
 
-def create_variant_catalogs_step(bp, *, sample_id, genotypes_tsv_path, output_dir):
+def create_variant_catalogs_step(bp, *, sample_id, genotypes_tsv_path, output_dir, hom_ref_loci=None):
     """Build the per-tool repeat catalogs for one sample from its filter_vcf_to_tandem_repeats truth set.
 
     Runs convert_truth_set_to_variant_catalogs.py (baked into RUN_TOOLS_DOCKER_IMAGE) on the sample's
@@ -1220,7 +1248,9 @@ def create_variant_catalogs_step(bp, *, sample_id, genotypes_tsv_path, output_di
         bp: the step_pipeline pipeline object.
         sample_id: sample id, used as the catalog filename prefix and to name the step.
         genotypes_tsv_path: gs:// path of {sample_id}.tandem_repeat_genotypes.tsv.gz (the truth set).
-        output_dir: directory to write the catalogs into (the --filter-vcf-dir/{sample_id} dir, reused across runs).
+        output_dir: directory to write the catalogs into (under --filter-vcf-dir/{sample_id}, reused across runs).
+        hom_ref_loci: if given, the catalogs contain this many randomly sampled hom-ref loci instead of the variant
+            loci.
 
     Returns:
         A (step, catalog_paths_by_tool) tuple. catalog_paths_by_tool maps
@@ -1253,7 +1283,8 @@ def create_variant_catalogs_step(bp, *, sample_id, genotypes_tsv_path, output_di
         f"python3 /run_tools/convert_truth_set_to_variant_catalogs.py "
         f"--output-filename-prefix {sample_id} "
         f"--gangstr-loci-per-run 1000000000 "
-        f"--output-dir . "
+        + (f"--hom-ref-loci {hom_ref_loci} " if hom_ref_loci else "")
+        + f"--output-dir . "
         f"{local_tsv}")
     step.command("ls -lhrt")
     for fname in catalog_filenames.values():
@@ -1468,7 +1499,7 @@ def create_extract_expansion_hunter_allele_sequences_step(bp, combine_step, *, j
     return step, os.path.join(output_dir, allele_sequences_filename)
 
 
-def add_tool_comparison_columns_step(bp, tool_results_step, *, tool, coverage_label, sample_id, output_dir, truth_set_genotypes_path, tool_catalog_loci_bed_path=None, tool2="Truth", allele_sequences_step=None, allele_sequences_path=None, download_to_dir=None):
+def add_tool_comparison_columns_step(bp, tool_results_step, *, tool, coverage_label, sample_id, output_dir, truth_set_genotypes_path, tool_catalog_loci_bed_path=None, hom_ref_loci=False, tool2="Truth", allele_sequences_step=None, allele_sequences_path=None, download_to_dir=None):
     tool_results_path = None
     for output_spec in tool_results_step.get_outputs():
         if output_spec.output_path.endswith(".variants.tsv.gz"):
@@ -1550,6 +1581,7 @@ EOF
     for_comparison_filename = os.path.basename(truth_set_genotypes_path).replace(".tsv", ".for_comparison.tsv")
     add_columns_step.command(f"python3 -u /str-truth-set/tool_comparison/scripts/compute_truth_set_tsv_for_comparisons.py "
                f"--output-dir . "
+               f"{'--hom-ref-loci ' if hom_ref_loci else ''}"
                f"{local_truth_set_genotypes}")
 
     add_columns_step.command(f"python3 -u /str-truth-set/tool_comparison/scripts/add_tool_results_columns.py "
@@ -1588,7 +1620,7 @@ EOF
     return add_columns_step
 
 
-def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_label, sequencing_data_type, sample_id, output_dir):
+def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_label, sequencing_data_type, sample_id, output_dir, hom_ref_loci=False):
     plot_tool_accuracy_step = bp.new_step(
         name=f"Plot {sample_id} {tool} accuracy for {os.path.basename(output_dir)}",
         arg_suffix=f"plot-accuracy-step",
@@ -1620,6 +1652,7 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
             f"--coverage {coverage_label} "
             f"--sequencing-data-type {sequencing_data_type} "
             "--q-threshold 0 "
+            f"{'--genotype HOMREF ' if hom_ref_loci else ''}"
             f"{motif_args}"
             "--image-type svg "
             "--show-title "
@@ -1636,7 +1669,7 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
     # add_sequence_accuracy_columns.py put the per-allele edit distances into the same alleles table, so this reuses
     # the input that's already localized. One invocation per motif bin (each emits 3 metrics x 3 genotype subsets),
     # matching the motif loop above, plus the unstratified all-motifs invocation.
-    if tool in SEQUENCE_ACCURACY_TOOLS:
+    if tool in SEQUENCE_ACCURACY_TOOLS and not hom_ref_loci:
         for min_motif_size, max_motif_size in MOTIF_SIZE_BINS + [(None, None)]:
             plot_tool_accuracy_step.command(
                 f"python3 -u /str-truth-set/figures_and_tables/plot_tool_sequence_accuracy.py "
@@ -1657,7 +1690,7 @@ def create_plot_tool_accuracy_steps(bp, add_columns_step, *, tool, coverage_labe
         content_encoding="gzip",
         content_type="image/svg+xml")
 
-    if tool in SEQUENCE_ACCURACY_TOOLS:
+    if tool in SEQUENCE_ACCURACY_TOOLS and not hom_ref_loci:
         plot_tool_accuracy_step.command(
             'for f in tool_sequence_accuracy_by_true_allele_size.*.svg; do gzip "$f"; mv "$f.gz" "$f"; done')
         plot_tool_accuracy_step.output(
