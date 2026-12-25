@@ -435,7 +435,7 @@ const RANKING_METRICS = [
 // field in rankings.json ("pct_locus", "pct_exact_locus"), where a locus counts only if all of its alleles do.
 const RANKING_UNITS = [
     { label:"allele", token:"" },
-    { label:'locus <span class="muted">(both alleles must be correct)</span>', token:"_locus" },
+    { label:'genotype <span class="muted">(both alleles must be correct)</span>', token:"_locus" },
 ];
 
 // Purity bins == plot_tool_accuracy_by_allele_size.py PURITY_BINS.
@@ -607,8 +607,7 @@ function refreshRanking() {
     const reqKey = `${reqSample}|${reqDataType}|${reqBinKey}|${currentRankingField()}`;
     if (reqKey === lastRankingKey) return;
     lastRankingKey = reqKey;
-    const metricDescription = RANKING_METRICS.find(m => m.token === currentRankingMetric()).description;
-    $('#ranking-metric-label').text(currentRankingUnit() ? metricDescription.replace("% ", "% of loci with both alleles ") : metricDescription);
+    $('#ranking-metric-label').text(RANKING_METRICS.find(m => m.token === currentRankingMetric()).description);
     const stillCurrent = () => reqSample === currentSample() && reqDataType === currentDataType() && reqBinKey === buildBinKey();
     $('#ranking-row').html('<span class="muted">loading…</span>');
     // 'no-cache' forces a revalidation (If-None-Match) on every load so a regenerated rankings.json is picked
