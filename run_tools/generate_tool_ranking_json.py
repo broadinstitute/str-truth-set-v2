@@ -29,9 +29,11 @@ JSON shape -- keyed by the SVG filename "middle" (everything between the
 viewer builds from its controls (see buildBinKey() in docs/tool_comparison_viewer.html). Each value is the
 tools sorted by descending percent (tie-broken by tool name for determinism). "exact" is the number of green
 alleles (as defined above), "pct" is the percent of alleles that are green, and "pct_exact" is the percent with exactly
-the true repeat count:
+the true repeat count. "pct_locus" and "pct_exact_locus" are the same two percents for whole loci out of "total_loci",
+where a locus counts only if all of its alleles do (see score_loci):
 
-    {"<bin key>": [{"tool": "TRGTv5", "pct": 96.2, "exact": 12345, "total": 12834, "pct_exact": 93.1}, ...], ...}
+    {"<bin key>": [{"tool": "TRGTv5", "pct": 96.2, "exact": 12345, "total": 12834, "pct_exact": 93.1,
+                    "total_loci": 6417, "pct_locus": 93.5, "pct_exact_locus": 88.9}, ...], ...}
 
 NOTE: the front-end fetch()es these cross-origin from storage.googleapis.com, so the bucket needs a CORS
 policy that allows GET from the viewer's origin (the SVGs load via <img> and don't need it, but fetch() does).
@@ -107,7 +109,8 @@ def compute_tool_accuracy(tsv_path, tool, coverage_label, genotype_bins=GENOTYPE
         genotype_bins (list): the (filename token, genotype subset) pairs to score.
 
     Returns:
-        dict: {bin_key: {"exact": int, "total": int, "pct": float, "pct_exact": float}}
+        dict: {bin_key: {"exact": int, "total": int, "pct": float, "pct_exact": float, "total_loci": int,
+            "pct_locus": float, "pct_exact_locus": float}}
     """
     df = P.select_scored_alleles(pd.read_table(tsv_path))
     if "Coverage" not in df.columns:
@@ -116,14 +119,19 @@ def compute_tool_accuracy(tsv_path, tool, coverage_label, genotype_bins=GENOTYPE
 
     P.define_hue_column(df, tool)  # adds the "DiffRepeats: Allele: {tool} - Truth (bin)" hue column
     bin_column = f"DiffRepeats: Allele: {tool} - Truth (bin)"
+    is_no_call = lambda d: d[bin_column] == P.NO_CALL_LABEL
+    is_exact = lambda d: d[bin_column].isin([P.NO_DIFFERENCE_LABEL, P.WITHIN_TOLERANCE_LABEL])
+    is_exact_repeat_count = lambda d: d[bin_column] == P.NO_DIFFERENCE_LABEL
+
+    # Each locus's flags come from all of its alleles, before the purity subsets (which are per allele) drop any of them
+    locus_flags = pd.DataFrame({"no_call": is_no_call(df), "right": is_exact(df), "exact": is_exact_repeat_count(df)}).groupby(
+        df["LocusId"]).agg(no_call=("no_call", "any"), right=("right", "all"), exact=("exact", "all"))
 
     result = {}
     for chrom_class, purity_name, df_purity in P.iter_chrom_and_purity_subsets(df):
         result.update(score_bins(
-            df_purity, tool, coverage_label,
-            is_no_call=lambda d: d[bin_column] == P.NO_CALL_LABEL,
-            is_exact=lambda d: d[bin_column].isin([P.NO_DIFFERENCE_LABEL, P.WITHIN_TOLERANCE_LABEL]),
-            is_exact_repeat_count=lambda d: d[bin_column] == P.NO_DIFFERENCE_LABEL,
+            df_purity, tool, coverage_label, is_no_call=is_no_call, is_exact=is_exact,
+            is_exact_repeat_count=is_exact_repeat_count, locus_flags=locus_flags,
             purity_name=purity_name, chrom_class=chrom_class, genotype_bins=genotype_bins))
     return result
 
@@ -133,8 +141,8 @@ def compute_tool_accuracy_at_hom_ref_loci(tsv_path, tool, coverage_label):
     return compute_tool_accuracy(tsv_path, tool, coverage_label, genotype_bins=HOM_REF_GENOTYPE_BINS)
 
 
-def score_bins(df, tool, coverage_label, is_no_call, is_exact, is_exact_repeat_count=None, purity_name="all",
-               chrom_class="all", genotype_bins=GENOTYPE_BINS):
+def score_bins(df, tool, coverage_label, is_no_call, is_exact, is_exact_repeat_count=None, locus_flags=None,
+               purity_name="all", chrom_class="all", genotype_bins=GENOTYPE_BINS):
     """Scores one tool over every motif-size x genotype bin of df, with and without its no-call alleles.
 
     Shared by this script and generate_seq_tool_ranking_json.py, which differ only in what counts as a no-call and as
@@ -148,12 +156,15 @@ def score_bins(df, tool, coverage_label, is_no_call, is_exact, is_exact_repeat_c
         is_no_call (function): df -> boolean Series of the alleles dropped by the Hide "No Call" loci variant.
         is_exact (function): df -> boolean Series of the alleles counted as right.
         is_exact_repeat_count (function): if given, df -> boolean Series of the alleles to also report as "pct_exact".
+        locus_flags (pd.DataFrame): if given, the flags of every locus (see score_loci), indexed by LocusId, used to also
+            score the loci of each bin as whole loci.
         purity_name (str): purity bin name used in the bin key ("all" for the unstratified bin).
         chrom_class (str): chromosome class used in the bin key ("all" for the unstratified class).
         genotype_bins (list): the (filename token, genotype subset) pairs to score.
 
     Returns:
         dict: {bin_key: {"exact": int, "total": int, "pct": float}}, plus "pct_exact" if is_exact_repeat_count is given
+            and score_loci's whole-locus fields if locus_flags is given
     """
     result = {}
     for motif_token, min_motif, max_motif in MOTIF_BINS:
@@ -170,8 +181,33 @@ def score_bins(df, tool, coverage_label, is_no_call, is_exact, is_exact_repeat_c
                 stats = {"exact": exact, "total": len(df_plot), "pct": round(100.0 * exact / len(df_plot), 1)}
                 if is_exact_repeat_count is not None:
                     stats["pct_exact"] = round(100.0 * int(is_exact_repeat_count(df_plot).sum()) / len(df_plot), 1)
+                if locus_flags is not None:
+                    stats.update(score_loci(locus_flags.loc[df_geno["LocusId"].unique()], hide_no_call))
                 result[build_bin_key(motif_token, genotype_token, coverage_label, purity_name, chrom_class, hide_no_call)] = stats
     return result
+
+
+def score_loci(loci, hide_no_call):
+    """Scores whole loci: a locus counts as right only if all of its alleles are right.
+
+    The flags come from all of each locus's alleles, so in a purity bin (a per-allele subset) a locus with an allele in
+    the bin is scored on all of its alleles. A no-call allele makes its locus wrong, and the Hide "No Call" loci variant
+    drops every locus with a no-call allele.
+
+    Args:
+        loci (pd.DataFrame): one row per locus of a bin, with boolean columns "no_call" (an allele is a no-call), "right"
+            (all alleles are counted as right) and "exact" (all alleles have exactly the true repeat count).
+        hide_no_call (bool): whether to drop the loci that have a no-call allele.
+
+    Returns:
+        dict: {"total_loci": int, "pct_locus": float, "pct_exact_locus": float}, or {} if no locus is left
+    """
+    if hide_no_call:
+        loci = loci[~loci["no_call"]]
+    if loci.empty:
+        return {}
+    return {"total_loci": len(loci), "pct_locus": round(100.0 * int(loci["right"].sum()) / len(loci), 1),
+            "pct_exact_locus": round(100.0 * int(loci["exact"].sum()) / len(loci), 1)}
 
 
 def gcs_ls(gcs_dir):

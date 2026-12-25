@@ -131,6 +131,10 @@
                 <span class="facet-label" style="padding-left:14px"><span style="color:#999; font-weight:normal">&#x2514;</span> Count as correct:</span>
                 <span id="ranking-metric-radios"></span>
             </li>
+            <li style="list-style:none; margin-left:-22px">
+                <span class="facet-label" style="padding-left:14px"><span style="color:#999; font-weight:normal">&#x2514;</span> Score per:</span>
+                <span id="ranking-unit-radios"></span>
+            </li>
             <li style="list-style:none; margin:32px 0 0 -22px; line-height:2.4">
                 <span class="facet-label"><span style="color:#15499e">Tool Accuracy Plot</span>:</span>
                 <span class="navlinks">[<a class="prev-button" id="prev-tool" href="#">←</a> <a class="next-button" id="next-tool" href="#">→</a>]</span>
@@ -427,6 +431,12 @@ const RANKING_METRICS = [
     { label:"within ±1 repeat",   token:"pct",       description:"% green" },
     { label:"exact repeat count", token:"pct_exact", description:"% dark green" },
 ];
+// Whether the Accuracy Summary scores alleles or whole loci. token is appended to the RANKING_METRICS token to get the
+// field in rankings.json ("pct_locus", "pct_exact_locus"), where a locus counts only if all of its alleles do.
+const RANKING_UNITS = [
+    { label:"allele", token:"" },
+    { label:'locus <span class="muted">(both alleles must be correct)</span>', token:"_locus" },
+];
 
 // Purity bins == plot_tool_accuracy_by_allele_size.py PURITY_BINS.
 // "all" => no ".purity_*" token; others => ".purity_{token}".
@@ -564,6 +574,7 @@ function renderStatic() {
     $('#purity-radios').html(PURITIES.map((p,i)=>radio("purity",p.token||"",p.label,i===0)).join(''));
     $('#chrom-radios').html(CHROM_CLASSES.map((c,i)=>radio("chrom",c.token||"",c.label,i===0)).join(''));
     $('#ranking-metric-radios').html(RANKING_METRICS.map((m,i)=>radio("ranking-metric",m.token,m.label,i===0)).join(''));
+    $('#ranking-unit-radios').html(RANKING_UNITS.map((u,i)=>radio("ranking-unit",u.token,u.label,i===0)).join(''));
 }
 
 function refreshImage() {
@@ -581,7 +592,9 @@ function refreshImage() {
 // (individual, technology, bin) key changes; a tool-only change reuses the row since tool isn't part of the key.
 
 function currentRankingMetric() { return $('input[name="ranking-metric"]:checked').val(); }
-function renderRankingRow(perBin) { renderRankingRowInto('#ranking-row', DATA_TYPES[currentDataType()].tools, perBin, currentRankingMetric()); }
+function currentRankingUnit() { return $('input[name="ranking-unit"]:checked').val(); }
+function currentRankingField() { return currentRankingMetric() + currentRankingUnit(); }   // e.g. "pct_exact_locus"
+function renderRankingRow(perBin) { renderRankingRowInto('#ranking-row', DATA_TYPES[currentDataType()].tools, perBin, currentRankingField()); }
 
 let lastRankingKey = null;
 function refreshRanking() {
@@ -591,10 +604,11 @@ function refreshRanking() {
     // (e.g. a tool-radio change) so cycling tools doesn't refetch rankings.json or flash "loading…". Any genuine
     // change to the key still re-fetches with no-cache, so a regenerated rankings.json shows immediately.
     const reqSample = currentSample(), reqDataType = currentDataType(), reqBinKey = buildBinKey();
-    const reqKey = `${reqSample}|${reqDataType}|${reqBinKey}|${currentRankingMetric()}`;
+    const reqKey = `${reqSample}|${reqDataType}|${reqBinKey}|${currentRankingField()}`;
     if (reqKey === lastRankingKey) return;
     lastRankingKey = reqKey;
-    $('#ranking-metric-label').text(RANKING_METRICS.find(m => m.token === currentRankingMetric()).description);
+    const metricDescription = RANKING_METRICS.find(m => m.token === currentRankingMetric()).description;
+    $('#ranking-metric-label').text(currentRankingUnit() ? metricDescription.replace("% ", "% of loci with both alleles ") : metricDescription);
     const stillCurrent = () => reqSample === currentSample() && reqDataType === currentDataType() && reqBinKey === buildBinKey();
     $('#ranking-row').html('<span class="muted">loading…</span>');
     // 'no-cache' forces a revalidation (If-None-Match) on every load so a regenerated rankings.json is picked
@@ -616,8 +630,8 @@ function onSampleChange() { renderDataTypes(); onDataTypeChange(); }
 //   #?s=HG002&st=pacbio&t=TRGTv5&c=37x&m=2to6bp&g=all&p=0.65_to_0.75&ch=chrX&nc=1&x=1
 // Motif/genotype drop their constant "_motifs"/"all_genotypes" verbosity (m=all, g=HET); "all"
 // purity/chrom (empty radio value), an unchecked "Hide No Call" box and the default "within ±1 repeat"
-// summary (x=1 is "exact repeat count") are omitted entirely, so links stay short. writeHash() runs on every
-// refreshImage(); restoreFromHash runs once at load.
+// summary (x=1 is "exact repeat count") and per-allele scoring (u=locus scores whole loci) are omitted entirely, so links
+// stay short. writeHash() runs on every refreshImage(); restoreFromHash runs once at load.
 // ----------------------------------------------------------------------------
 function readHash() {
     return Object.fromEntries(new URLSearchParams(location.hash.replace(/^#\??/, "")));
@@ -638,6 +652,7 @@ function writeHash() {
     if (chrom)  p.set("ch", chrom);
     if ($('#exclude-tool-no-call-loci').is(':checked')) p.set("nc", "1");
     if (currentRankingMetric() === "pct_exact") p.set("x", "1");
+    if (currentRankingUnit()) p.set("u", "locus");
     // Sequence-accuracy section state, under seq*-prefixed keys so an older link (which has none of them) still
     // restores the accuracy section exactly as before. Each key is written only once its radios exist, so the
     // first writeHash() during init can't emit "undefined".
@@ -1017,6 +1032,7 @@ $(function() {
     setRadio('purity', init.p || "");                        // empty value == the "all" radio
     setRadio('chrom',  init.ch || "");
     setRadio('ranking-metric', init.x === "1" ? "pct_exact" : "pct");
+    setRadio('ranking-unit', init.u === "locus" ? "_locus" : "");
     $('#exclude-tool-no-call-loci').closest('.ui.checkbox')
         .checkbox(init.nc === "1" ? 'set checked' : 'set unchecked');
 
@@ -1046,7 +1062,7 @@ $(function() {
     // else just refreshes the image. Individual change rebuilds technology/tool/coverage.
     $(document).on('change', 'input[name="sample"]', onSampleChange);
     $(document).on('change', 'input[name="datatype"]', onDataTypeChange);
-    $(document).on('change', 'input[name="tool"],input[name="coverage"],input[name="motif"],input[name="genotype"],input[name="purity"],input[name="chrom"],input[name="ranking-metric"],#exclude-tool-no-call-loci', refreshImage);
+    $(document).on('change', 'input[name="tool"],input[name="coverage"],input[name="motif"],input[name="genotype"],input[name="purity"],input[name="chrom"],input[name="ranking-metric"],input[name="ranking-unit"],#exclude-tool-no-call-loci', refreshImage);
 
     // Sequence-accuracy-section handlers, mirroring the accuracy section's.
     $(document).on('change', 'input[name="seq-sample"]', onSeqSampleChange);
