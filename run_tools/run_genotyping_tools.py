@@ -107,7 +107,7 @@ RNASEQ_DATA_TYPES = {
 REFERENCE_FASTA_PATH = "gs://str-truth-set/hg38/ref/hg38.fa"
 REFERENCE_FASTA_FAI_PATH = "gs://str-truth-set/hg38/ref/hg38.fa.fai"
 
-FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:d606b1f375bd647cf92da690325c4ec1dc7cdfc0ed39aab7c6759f761f2a4828"
+FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:b3939ed9956f6e8f1e0202a1f1ec2fc7e1a3867c268a3d7c714dc26a662af831"
 
 # Image for run_tools scripts run as Hail Batch steps (built on Cloud Build from run_tools/docker/Dockerfile;
 # .github/workflows/build_run_tools_image.yml builds the same image for Docker Hub). Used by the per-sample
