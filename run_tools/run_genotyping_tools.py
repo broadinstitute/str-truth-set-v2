@@ -301,6 +301,9 @@ def main():
                              "written to {filter-vcf-dir}/[{batch}/]{sample_id}/hom_ref_loci_{N}/ and the results to a "
                              f"{HOM_REF_LOCI_SUBDIR}/ subdirectory of the usual output dirs.")
     parser.add_argument("--custom-catalog-path", help="If specified, use this catalog instead of the filter_vcf catalogs")
+    parser.add_argument("--eh-min-locus-coverage", type=float,
+                        help="Run EHv5-bw2-optimized and IlluminaEHv5 with this --min-locus-coverage instead of ExpansionHunter's "
+                             "default (10)")
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--output-subdir", help="If specified, append this extra subdirectory after the "
                         "{sample}/{data_type}/{tool}/{coverage}_coverage/ output path. Useful to keep a "
@@ -530,7 +533,7 @@ def main():
                     output_prefix= f"{row.sample_id}.{tool}",
                     analysis_mode=analysis_mode,
                     loci_to_exclude=None,
-                    min_locus_coverage=None,
+                    min_locus_coverage=args.eh_min_locus_coverage,
                     use_illumina_expansion_hunter=use_illumina_expansion_hunter,
                     # IlluminaEHv5 genotypes the single prefiltered catalog and must wait for the prefilter step
                     catalog_prefilter_step=catalog_prefilter_step,

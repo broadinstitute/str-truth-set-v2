@@ -51,7 +51,7 @@ python3 run_genotyping_tools.py --tool EHv5-bw2-optimized $REPLOT_ARGS \
 python3 generate_tool_ranking_json.py --sample HG002 --sample CHM1_CHM13
 python3 generate_seq_tool_ranking_json.py --sample HG002 --data-type pacbio_sprq --data-type pacbio_sprq_nx
 
-# ExpansionHunter v7 (the Rust rewrite, bw2/ExpansionHunter cc07c93) replaced the C++ build as EHv5-bw2-optimized
+# ExpansionHunter v7 (the Rust rewrite, bw2/ExpansionHunter 45421e3, with a --min-locus-coverage default of 4) replaced the C++ build as EHv5-bw2-optimized
 # (same tool key, labeled "bw2/EHv7 (optimized-streaming)"). Its image is built by
 # str-truth-set/tool_comparison/hail_batch_pipelines/docker/expansion_hunter_v7. Accuracy, on every short-read combo
 # EHv5-bw2-optimized was run on, with the same catalogs and truth set as before:
