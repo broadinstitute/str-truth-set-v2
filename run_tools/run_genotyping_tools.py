@@ -107,7 +107,7 @@ RNASEQ_DATA_TYPES = {
 REFERENCE_FASTA_PATH = "gs://str-truth-set/hg38/ref/hg38.fa"
 REFERENCE_FASTA_FAI_PATH = "gs://str-truth-set/hg38/ref/hg38.fa.fai"
 
-FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:b3939ed9956f6e8f1e0202a1f1ec2fc7e1a3867c268a3d7c714dc26a662af831"
+FILTER_VCFS_DOCKER_IMAGE = "us-central1-docker.pkg.dev/cmg-analysis/docker-repo/filter-vcfs@sha256:f580d5d4995ab89c6028b9a969bafd9e1c34494c4f5219fce6eefed2085d272e"
 
 # Image for run_tools scripts run as Hail Batch steps (built on Cloud Build from run_tools/docker/Dockerfile;
 # .github/workflows/build_run_tools_image.yml builds the same image for Docker Hub). Used by the per-sample
@@ -122,7 +122,7 @@ TOOL_TIMEOUT_SECONDS = {
     "EHv5-bw2-optimized":           (40 * 60 * 60, 95 * 60),   # 788.6 min (1.6M-locus catalog), 30.3 min
     "IlluminaEHv5":                 (16 * 60 * 60, 95 * 60),   # 309.1 min, 30.3 min
     "GangSTR":                      (52 * 60 * 60, 40 * 60),   # 1024.2 min, 12.3 min
-    "HipSTR":                       (22 * 60 * 60, 20 * 60),   # 424.8 min, 6.6 min
+    "HipSTR":                       (18 * 60 * 60, 15 * 60),   # 359.3 min (1M-locus benchmark catalog, 46x), 4.0 min
     "TRGTv5":                       (3 * 60 * 60, 25 * 60),    # 57.8 min (1M-locus benchmark catalog, ONT 20x), 8.2 min
     "TRGTv6":                       (3 * 60 * 60, 25 * 60),    # (TRGTv5's; TRGTv6 ran faster on the same inputs)
     "LongTR":                       (12 * 60 * 60, 25 * 60),   # 232.1 min, 7.6 min

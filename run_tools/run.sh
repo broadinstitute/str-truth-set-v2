@@ -93,6 +93,37 @@ for args in "HG002 illumina downsampled_to_10x" "HG002 illumina downsampled_to_2
     --force
 done
 
+# HipSTR-bw2 v0.7 (the Rust rewrite, bw2/HipSTR ca50175) replaced the C++ HipSTR v0.6.2 (same tool key, labeled
+# "HipSTR-bw2"). It runs with its default --min-reads of 1 instead of 5, and skips loci that are wider than the reads.
+# Accuracy, on the combos the C++ version was run on. The VCF-to-JSON conversion, which runs after HipSTR in the same job,
+# hung on HG002 element because the 3.75Gb machine ran short of memory, so that combo was run with memory="highmem" in
+# create_hipstr_steps.
+python3 run_genotyping_tools.py \
+  --data-type illumina --data-type element --data-type illumina_exome \
+  --tool HipSTR \
+  --sample-id HG002 --sample-id CHM1_CHM13 \
+  --truth-set-catalog-name combined_43_catalog \
+  --restrict-truth-set-to-tool-catalog-loci \
+  --skip-build-variant-catalogs-step \
+  --force
+
+# EnsembleTR reads the HipSTR VCFs, so it was rerun after the run above finished, with the two EnsembleTR commands above
+
+# HipSTR-bw2 resource benchmark, on the C++ version's combos and catalog sizes (up to 500k loci on the exomes, 2M at 10x and
+# 1M on the others). The conversion needs about 4.7 KB per locus, so 1M loci were run with memory="highmem" and 2M also with
+# cpu=2. At 2M, the conversion ran out of disk space, so that runtime and memory were taken from the job's log.
+for args in "HG002 illumina downsampled_to_10x" "HG002 illumina downsampled_to_20x" "HG002 illumina HG002.pcr_free.cram" \
+    "HG002 illumina_exome HG002.novaseq.wes_idt.100x.dedup.bam" "CHM1_CHM13 illumina CHM1_CHM13_WGS2.cram" \
+    "CHM1_CHM13 illumina_exome CHMI_CHMI3_Nex1.cram"; do
+  set -- $args
+  python3 run_genotyping_tools.py --benchmark-resources --benchmark-tool HipSTR \
+    --benchmark-sample-id $1 --benchmark-data-type $2 --benchmark-coverage-keyword $3 \
+    --benchmark-catalog-sizes 2000,5000,10000,20000,50000,100000,200000,500000 \
+    --skip-combine-hipstr-step \
+    --truth-set-catalog-name combined_43_catalog \
+    --force
+done
+
 # TRGT v6.0.0-rc2 on every long-read combo TRGTv5 was run on (HG002 pacbio 37/30/20/8x, ONT 26/20/8x, Iso-Seq 9G;
 # CHM1_CHM13 pacbio 30x). It genotypes the same per-sample TRGT catalogs as TRGTv5 (so the build-catalogs step is
 # skipped) and is scored like TRGTv5's 2026-11-01 rescore, on the combined_43_catalog truth set restricted to the
